@@ -1,14 +1,15 @@
 /* Pressed storage. Everything lives on the phone, in IndexedDB.
-   items:  { id, name, cat, color, tone, warm 1-3, dress 1-3, wash, worn[date], edit, created }
-   photos: { id (same as item), orig: Blob, cut: Blob }
+   items:  { id, name, brand, cat, color, tone, warm 1-3, dress 1-3, wash, worn[date], edit, back, suit, created }
+   photos: { id (same as item), orig: Blob, cut: Blob, borig?, bcut? (the back) }
+   suits:  { id, name, brand, jacket, pants, split }
    plans:  { date 'YYYY-MM-DD', ids[], worn, asked }
    outfits { id, name, ids[] }   rules { id, type never|always, a, b }
    trips   { id, name, note, want, days[{date, temp, rain, ids}], packed[], list[{t, done}] } */
 const DB = (() => {
   let p;
   const open = () => p ||= new Promise((ok, no) => {
-    const r = indexedDB.open('pressed', 2);
-    r.onupgradeneeded = () => { const d = r.result; for (const s of ['items', 'photos', 'plans', 'outfits', 'rules', 'trips']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: s === 'plans' ? 'date' : 'id' }); };
+    const r = indexedDB.open('pressed', 3);
+    r.onupgradeneeded = () => { const d = r.result; for (const s of ['items', 'photos', 'plans', 'outfits', 'rules', 'trips', 'suits']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: s === 'plans' ? 'date' : 'id' }); };
     r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); p = null; }; ok(r.result); }; r.onerror = () => { p = null; no(r.error); };
   });
   const tx = async (stores, mode, fn) => { const d = await open(); return new Promise((ok, no) => { const t = d.transaction(stores, mode), r = fn(t); t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => no(t.error); }); };

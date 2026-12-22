@@ -4,9 +4,10 @@ Your wardrobe on your phone: photograph your clothes, get them cut out and irone
 
 ## What it does
 
-* **Closet.** Take photos one at a time or pick many at once. Each piece hangs on a rail by category, with its colour detected for you.
+* **Closet.** Take photos one at a time or pick many at once. Each piece hangs on a rail by category, with its title, brand and colour. Add a front and a back photo to any piece.
+* **Suits.** Photograph the jacket and the pants, and Pressed keeps them as a set. You choose whether they are also worn separately.
 * **Ironing.** Removes the background, straightens the garment, and evens out the light and shadow that creases cause. Prints and stripes are kept.
-* **Today.** Suggests outfits by colour, warmth, dress level and what you wore recently. Tap a piece to swap it, or save the outfit for later.
+* **Today.** Suggests outfits by colour, warmth, dress level and what you wore recently. Tap a piece to swap it, add shoes, a hat or a coat, or save the outfit for later.
 * **Outfits.** Reuse saved outfits: wear one today or plan it for a day.
 * **Pairing rules.** On any piece, choose what it should never or always be worn with.
 * **Week.** Plan seven days, or fill the empty ones in one tap, matched to each day's forecast.

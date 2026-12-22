@@ -29,10 +29,6 @@ main { max-width: 640px; margin: auto; padding: calc(20px + env(safe-area-inset-
 .lay button { position: absolute; display: grid; place-items: center; }
 
 .lay img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 2px 3px #18284a40); }
-.lay .top { left: 30%; top: 3%; width: 42%; height: 43%; } .lay .bottom { left: 32%; top: 47%; width: 38%; height: 51%; }
-.lay .dress { left: 28%; top: 3%; width: 46%; height: 92%; } .lay .layer { left: 1%; top: 6%; width: 32%; height: 54%; }
-.lay .shoes { right: 2%; bottom: 4%; width: 27%; height: 24%; } .lay .extra { right: 2%; top: 8%; width: 25%; height: 28%; }
-.lay.nolayer .top, .lay.nolayer .dress { left: 18%; width: 50%; } .lay.nolayer .bottom { left: 22%; width: 42%; }
 
 /* the closet: every category hangs on its own rail */
 .rail { margin: 22px -18px 0; }
@@ -92,3 +88,9 @@ input[type=date], input[type=number] { width: 100%; min-height: 48px; border: 2p
 .grid button { position: relative; } .grid .flag { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); } .grid .pk[aria-pressed=true] { box-shadow: none; } .pk[aria-pressed=true] img { opacity: .4; } .flag.ok { background: var(--thread); }
 .ticks label { display: flex; gap: 12px; align-items: center; min-height: 44px; } .ticks input { width: 22px; height: 22px; accent-color: var(--lining); flex: none; }
 .chips + .note, #notes:not(:empty) { margin-top: 12px; }
+.wide { width: 100%; } .peg small { display: block; color: var(--soft); font-size: 14px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.2em; }
+.duo { position: relative; display: block; height: 100%; } .duo img { position: absolute; object-fit: contain; filter: drop-shadow(0 2px 3px #18284a40); } .duo img:first-child { left: 0; top: 0; width: 66%; height: 72%; object-position: 0 0; z-index: 1; } .duo img:last-child { right: 0; bottom: 0; width: 56%; height: 86%; object-position: 100% 100%; }
+.peg.suit { width: 150px; } .peg .duo { height: 146px; } .peg.suit .duo img { height: 74%; } .peg.suit .duo img:last-child { height: 88%; } .suitbig { height: 34dvh; max-width: 320px; margin: 8px auto; }
+.slots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; } .slot { background: var(--shirt); border-radius: 3px; padding: 10px; display: flex; flex-direction: column; } .slot h3 { margin: 0 0 6px; } .slot img, .slot p { height: 130px; width: 100%; object-fit: contain; margin: 0 0 10px; } .slot .btn { padding: 0 8px; }
+.tick { display: flex; gap: 12px; align-items: center; min-height: 48px; margin-top: 10px; } .tick input { width: 22px; height: 22px; accent-color: var(--lining); flex: none; }
+summary { font-weight: 600; min-height: 48px; display: flex; align-items: center; margin-top: 8px; color: var(--lining); cursor: pointer; }

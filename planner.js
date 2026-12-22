@@ -6,12 +6,13 @@ const nice = (d, o = { weekday: 'long', month: 'long', day: 'numeric' }) => new 
 const head = (t, x = 'Close') => `<div class="head"><h2>${t}</h2><button class="link" id="x">${x}</button></div>`;
 const live4 = ids => ids.filter(byId);
 const strip = ids => `<span class="set">${ids.map(byId).filter(Boolean).map(i => i.wash ? `<span class="dirty">${img(i)}<span class="flag">Laundry</span></span>` : img(i)).join('')}</span>`;
-const suggest = (o = {}) => Stylist.suggest(items, { want, temp: temp(), rules, ...o });
+const suggest = (o = {}) => Stylist.suggest(items, { want, temp: temp(), rules: allRules(), ...o });
 async function loadPlanner() { [outfits, rules, trips] = await Promise.all(['outfits', 'rules', 'trips'].map(DB.all)); }
 const changed = () => Backup.edited();
 
 /* a deleted piece leaves no trace in outfits, rules or trips */
 async function forgetPiece(id) {
+  if (suitOf(id)) await dropSuit(suitOf(id));
   for (const r of rules.filter(r => r.a === id || r.b === id)) await DB.del('rules', r.id); rules = rules.filter(r => r.a !== id && r.b !== id);
   for (const o of outfits.filter(o => o.ids.includes(id))) { o.ids = o.ids.filter(x => x !== id); o.ids.length > 1 ? await DB.put('outfits', o) : await DB.del('outfits', o.id); } outfits = outfits.filter(o => o.ids.length > 1);
   for (const t of trips) if (t.days.some(d => d.ids.includes(id))) { t.days.forEach(d => d.ids = d.ids.filter(x => x !== id)); await DB.put('trips', t); }
@@ -131,7 +132,7 @@ function newTrip() {
       if (wx && !some.length) return toast('That is too far ahead for a forecast. Pick how it will feel instead.');
       const mid = some.length ? Math.round(some.reduce((s, x) => s + Weather.feels(x), 0) / some.length) : FEELS.find(x => x.id === f)?.t;
       if (wx && some.length < n) note += ` The last ${n - some.length} ${n - some.length === 1 ? 'day is' : 'days are'} a guess, because forecasts reach 16 days.`;
-      const days = Stylist.pack(items, dates.map((date, i) => ({ date, temp: known[i] ? Weather.feels(known[i]) : mid, rain: known[i]?.rain || 0 })), w, rules); if (!days.some(d => d.ids.length)) return toast('Your pairing rules leave no outfit to pack.');
+      const days = Stylist.pack(items, dates.map((date, i) => ({ date, temp: known[i] ? Weather.feels(known[i]) : mid, rain: known[i]?.rain || 0 })), w, allRules()); if (!days.some(d => d.ids.length)) return toast('Your pairing rules leave no outfit to pack.');
       const t = { id: uid(), name, note, want: w, days, packed: [], list: [`Underwear for ${n + 1} days`, `Socks for ${n + 1} days`, 'Sleepwear', 'Toiletries', 'Chargers', ...(days.some(d => d.rain >= 50) ? ['Umbrella or rain jacket'] : [])].map(t => ({ t, done: false })) };
       await DB.put('trips', t); trips.push(t); changed(); week(); openTrip(t);
     } finally { if (e.target.isConnected) { e.target.disabled = false; e.target.textContent = 'Make my packing list'; } }
@@ -150,7 +151,7 @@ function openTrip(t) {
   $$('.pk', body).forEach(b => b.onclick = guard(async () => { const id = b.dataset.id; t.packed = t.packed.includes(id) ? t.packed.filter(x => x !== id) : [...t.packed, id]; redo(); await save(); }));
   $$('.ticks input', body).forEach(c => c.onchange = guard(async () => { t.list[+c.dataset.i].done = c.checked; redo(); await save(); }));
   $('#ax').onsubmit = e => { e.preventDefault(); const v = $('#at').value.trim(); if (v) { t.list.push({ t: v, done: false }); guard(save)(); redo(); } };
-  $('#again').onclick = guard(async () => { t.days = Stylist.pack(items, t.days.map(({ date, temp, rain }) => ({ date, temp, rain })), t.want, rules); await save(); redo(); });
+  $('#again').onclick = guard(async () => { t.days = Stylist.pack(items, t.days.map(({ date, temp, rain }) => ({ date, temp, rain })), t.want, allRules()); await save(); redo(); });
   $('#tow').onclick = guard(async () => { let kept = 0; for (const d of t.days) { if (!d.ids.length) continue; if (live4(plans[d.date]?.ids || []).length) { kept++; continue; } plans[d.date] = { date: d.date, ids: [...d.ids], worn: false }; await DB.put('plans', plans[d.date]); } changed(); week(); toast(kept ? `Added. ${kept} ${kept === 1 ? 'day was' : 'days were'} already planned and left alone.` : 'Added to your plan'); });
   $('#del').onclick = guard(async () => { await DB.del('trips', t.id); trips = trips.filter(x => x !== t); changed(); close(); week(); });
 }
@@ -164,6 +165,6 @@ function more() {
   <h3>Share the app</h3><p>Friends who open the link get their own empty closet. They never see yours.</p><button class="btn alt" id="tell">Share the app</button></div><input type="file" id="bf" accept=".zip,.json,application/zip,application/json" hidden>`);
   $('#x').onclick = close; $('#out').onclick = guard(async () => { await saveBackup(); }); $('#in').onclick = () => $('#bf').click();
   if ($('#wxoff')) $('#wxoff').onclick = () => { Weather.forget(); setLive(null); close(); toast('Location forgotten'); };
-  $('#bf').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; toast('Restoring…'); const n = await Backup.restore(f); for (const u of Object.values(urls)) URL.revokeObjectURL(u); urls = {}; plans = {}; current = null; await loadAll(); close(); closet(); toast(`${n} ${n === 1 ? 'piece' : 'pieces'} restored`); });
+  $('#bf').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; toast('Restoring…'); const n = await Backup.restore(f); for (const id of Object.keys(urls)) setUrls({ id }); plans = {}; current = null; await loadAll(); close(); closet(); toast(`${n} ${n === 1 ? 'piece' : 'pieces'} restored`); });
   $('#tell').onclick = guard(async () => { const url = location.href.split('#')[0]; if (navigator.share) { try { await navigator.share({ title: 'Pressed', url }); } catch (e) { if (e.name !== 'AbortError') throw e; } } else { await navigator.clipboard.writeText(url); toast('Link copied'); } });
 }

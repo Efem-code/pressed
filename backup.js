@@ -26,10 +26,10 @@ const Backup = (() => {
     return out;
   }
   const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }, ext = b => Object.keys(TYPES).find(k => TYPES[k] === b.type) || 'jpg';
-  const everything = async () => ({ app: 'pressed', v: 2, items, plans: Object.values(plans), outfits: await DB.all('outfits'), rules: await DB.all('rules'), trips: await DB.all('trips') });
+  const everything = async () => ({ app: 'pressed', v: 3, items, suits, plans: Object.values(plans), outfits: await DB.all('outfits'), rules: await DB.all('rules'), trips: await DB.all('trips') });
   async function save() {
     const files = [], photos = [], name = new Map(items.map(i => [i.id, i.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40) || 'piece']));
-    for (const p of await DB.all('photos')) { const n = `${name.get(p.id) || 'piece'} ${p.id}`, e = { id: p.id }; for (const [k, dir] of [['cut', 'Ironed'], ['orig', 'Originals']]) if (p[k]) { e[k] = `${dir}/${n}.${ext(p[k])}`; files.push([e[k], p[k]]); } photos.push(e); }
+    for (const p of await DB.all('photos')) { const n = `${name.get(p.id) || 'piece'} ${p.id}`, e = { id: p.id }; for (const [k, dir] of [['cut', 'Ironed'], ['orig', 'Originals'], ['bcut', 'Ironed backs'], ['borig', 'Original backs']]) if (p[k]) { e[k] = `${dir}/${n}.${ext(p[k])}`; files.push([e[k], p[k]]); } photos.push(e); }
     files.unshift(['closet.json', new Blob([JSON.stringify({ ...await everything(), photos })])]);
     download(new File([await zip(files)], `Pressed backup ${iso(new Date())}.zip`, { type: 'application/zip' }));
     pref.set('backup', { at: Date.now(), edits: pref.get('edits', 0) });
@@ -38,7 +38,7 @@ const Backup = (() => {
     let j, read; const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
     if (head[0] === 80 && head[1] === 75) {
       const z = await unzip(file), c = z.get('closet.json'); if (!c) throw new Error('that file is not a Pressed backup'); j = JSON.parse(await (await c()).text());
-      read = async p => { const o = {}; for (const k of ['cut', 'orig']) if (p[k] && z.has(p[k])) o[k] = await z.get(p[k])(TYPES[p[k].split('.').pop()] || 'image/jpeg'); return o; };
+      read = async p => { const o = {}; for (const k of ['cut', 'orig', 'bcut', 'borig']) if (p[k] && z.has(p[k])) o[k] = await z.get(p[k])(TYPES[p[k].split('.').pop()] || 'image/jpeg'); return o; };
     } else { try { j = JSON.parse(await file.text()); } catch { } read = async p => ({ cut: unb64(p.cut), orig: unb64(p.orig) }); }
     if (j?.app !== 'pressed' || !Array.isArray(j.items)) throw new Error('that file is not a Pressed backup');
     const okId = x => typeof x === 'string' && /^[a-z0-9]+$/.test(x), ids = a => (Array.isArray(a) ? a : []).filter(okId), three = (v, d) => Math.min(3, Math.max(1, Math.round(+v) || d)), day = x => /^\d{4}-\d\d-\d\d$/.test(x);
@@ -46,9 +46,11 @@ const Backup = (() => {
     for (const i of j.items) {
       const p = okId(i.id) && CATS.some(c => c.id === i.cat) && i.tone && j.photos?.find(p => p.id === i.id); if (!p) continue;
       const ph = await read(p); if (!ph.cut || !ph.orig) continue;
-      const t = i.tone, item = { ...i, name: String(i.name || 'Piece').slice(0, 60), tone: { name: String(t.name).replace(/[^a-z]/gi, ''), neutral: !!t.neutral, h: +t.h || 0, c: +t.c || 0, L: +t.L || 0 }, warm: three(i.warm, 2), dress: three(i.dress, 1), wash: !!i.wash, worn: (Array.isArray(i.worn) ? i.worn : []).filter(day) };
+      if (!ph.bcut || !ph.borig) { delete ph.bcut; delete ph.borig; }
+      const t = i.tone, item = { ...i, name: String(i.name || 'Piece').slice(0, 60), brand: String(i.brand || '').slice(0, 60), back: ph.bcut ? i.back || {} : null, tone: { name: String(t.name).replace(/[^a-z]/gi, ''), neutral: !!t.neutral, h: +t.h || 0, c: +t.c || 0, L: +t.L || 0 }, warm: three(i.warm, 2), dress: three(i.dress, 1), wash: !!i.wash, worn: (Array.isArray(i.worn) ? i.worn : []).filter(day) };
       await DB.saveItem(item, { id: i.id, ...ph }); n++;
     }
+    for (const s of j.suits || []) if (okId(s.id) && okId(s.jacket) && okId(s.pants)) await DB.put('suits', { id: s.id, name: String(s.name || 'Suit').slice(0, 60), brand: String(s.brand || '').slice(0, 60), split: !!s.split, jacket: s.jacket, pants: s.pants, created: +s.created || 0 });
     for (const p of j.plans || []) if (day(p.date)) await DB.put('plans', { date: p.date, ids: ids(p.ids), worn: !!p.worn, asked: !!p.asked });
     for (const o of j.outfits || []) if (okId(o.id)) await DB.put('outfits', { id: o.id, name: String(o.name || 'Outfit').slice(0, 60), ids: ids(o.ids), created: +o.created || 0 });
     for (const r of j.rules || []) if (okId(r.id) && okId(r.a) && okId(r.b)) await DB.put('rules', { id: r.id, type: r.type === 'always' ? 'always' : 'never', a: r.a, b: r.b });

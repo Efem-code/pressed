@@ -5,10 +5,11 @@ const view = $('#view'), sheet = $('#sheet'), body = $('#sheet-body');
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayAt = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d; };
 const pref = { get(k, v) { try { return JSON.parse(localStorage['pressed-' + k]) ?? v; } catch { return v; } }, set(k, v) { try { localStorage['pressed-' + k] = JSON.stringify(v); } catch { } } };
-let items = [], plans = {}, urls = {}, ideas = [], at = 0, current = null, filter = '', washOnly = false, tab = 'pieces';
+let items = [], suits = [], plans = {}, urls = {}, backs = {}, hold1 = false, ideas = [], at = 0, current = null, filter = '', washOnly = false, tab = 'pieces';
 let want = pref.get('want', 1), feel = pref.get('feel', 'mild'), live = null;
 const setLive = w => { live = w ? { t: w.now, rain: w.days[iso(new Date())]?.rain || 0 } : null; };
-const byId = id => items.find(i => i.id === id), order = ['top', 'dress', 'bottom', 'layer', 'shoes', 'extra'];
+const byId = id => items.find(i => i.id === id), order = ['top', 'dress', 'bottom', 'jacket', 'layer', 'hat', 'extra', 'shoes'];
+function setUrls(p) { for (const [m, b] of [[urls, p.cut], [backs, p.bcut]]) { if (m[p.id]) URL.revokeObjectURL(m[p.id]); if (b) m[p.id] = URL.createObjectURL(b); else delete m[p.id]; } }
 const temp = () => live ? live.t : FEELS.find(f => f.id === feel).t;
 const img = i => `<img src="${urls[i.id] || ''}" alt="${esc(i.name)}">`;
 const inWash = ids => { const l = ids.map(byId).filter(i => i?.wash).map(i => i.name); return l.length ? `<span class="flag">In the laundry: ${esc(l.join(', '))}</span>` : ''; };
@@ -32,7 +33,8 @@ async function boot() {
 }
 async function loadAll() {
   items = await DB.all('items'); for (const p of await DB.all('plans')) plans[p.date] = p;
-  for (const p of await DB.all('photos')) urls[p.id] = URL.createObjectURL(p.cut);
+  suits = (await DB.all('suits')).filter(s => byId(s.jacket) && byId(s.pants));
+  for (const p of await DB.all('photos')) setUrls(p);
   await loadPlanner();
 }
 function route() {
@@ -55,6 +57,7 @@ function today() {
   wire(view, 'feel', v => { feel = v; live = null; pref.set('feel', v); $('#wx').textContent = 'Use my weather'; fresh(); });
   wire(view, 'want', v => { want = +v; pref.set('want', want); fresh(); });
   $('#wx').onclick = guard(weather);
+  if (hold1) { hold1 = false; return fit(); }
   if (plan && plan.ids.some(byId)) { current = plan.ids.filter(byId); fit(); } else if (current?.length && current.every(byId)) fit(); else fresh();
 }
 function fresh() {
@@ -63,16 +66,21 @@ function fresh() {
   if (!current) { $('#fit').innerHTML = '<div class="empty"><p>Your pairing rules leave no outfit from what is clean. Remove a rule from a piece in your closet, or add more clothes.</p></div>'; return; }
   fit();
 }
-const lay = (ids, tap = true) => { const s = ids.map(byId).filter(Boolean).sort((a, b) => order.indexOf(a.cat) - order.indexOf(b.cat)); return `<div class="lay ${s.some(i => i.cat === 'layer') ? '' : 'nolayer'}">${s.map(i => `<button type="button" class="${i.cat}" data-id="${i.id}" ${tap ? '' : 'disabled'} aria-label="Swap ${esc(i.name)}">${img(i)}</button>`).join('')}</div>`; };
+/* where each piece lies on the board: left, top, width, height */
+function places(set) {
+  const has = c => set.some(i => i.cat === c), L = has('layer') || has('jacket'), both = has('layer') && has('jacket');
+  return { top: L ? [.3, .03, .42, .43] : [.18, .03, .5, .43], bottom: L ? [.32, .47, .38, .5] : [.22, .47, .42, .5], dress: L ? [.28, .03, .44, .92] : [.2, .03, .48, .92], jacket: both ? [.01, .03, .31, .45] : [.01, .06, .32, .54], layer: both ? [.01, .5, .31, .47] : [.01, .06, .32, .54], hat: [.73, .03, .25, .18], extra: has('hat') ? [.73, .26, .25, .24] : [.73, .08, .25, .28], shoes: [.71, .72, .27, .24] };
+}
+const lay = (ids, tap = true) => { const s = ids.map(byId).filter(Boolean).sort((a, b) => order.indexOf(a.cat) - order.indexOf(b.cat)), P = places(s); return `<div class="lay">${s.map(i => { const [x, y, w, h] = P[i.cat].map(v => v * 100 + '%'); return `<button type="button" class="${i.cat}" style="left:${x};top:${y};width:${w};height:${h}" data-id="${i.id}" ${tap ? '' : 'disabled'} aria-label="Swap ${esc(i.name)}">${img(i)}</button>`; }).join('')}</div>`; };
 function fit() {
   const d = iso(new Date()), p = plans[d], worn = p?.worn && String(p.ids) === String(current);
   $('#fit').innerHTML = `${lay(current)}${inWash(current)}<p>${esc(Stylist.why(current.map(byId), temp(), live?.rain || 0))} <span class="muted">Tap a piece to swap it.</span></p>
   <div class="row" style="margin-top:14px"><button class="btn" id="wear" ${worn ? 'disabled' : ''}>${worn ? 'Worn today' : 'Wear today'}</button><button class="btn alt" id="next">Another idea</button></div>
-  <div class="tools"><button class="link" id="fav">Save outfit</button><button class="link" id="later">Plan for another day</button><button class="link" id="share">Share</button></div>`;
+  <div class="tools"><button class="link" id="plus">Add a piece</button><button class="link" id="fav">Save outfit</button><button class="link" id="later">Plan for another day</button><button class="link" id="share">Share</button></div>`;
   $$('.lay button').forEach(b => b.onclick = () => swap(b.dataset.id));
   $('#next').onclick = () => { if (!ideas.length || at + 1 >= ideas.length) return ideas.length === 1 ? toast('That is the only outfit these clothes make. Add more for variety.') : fresh(); current = ideas[++at]; fit(); };
   $('#wear').onclick = guard(async () => { await wear(d, current); toast('Marked as worn today'); fit(); });
-  $('#later').onclick = pickDay; $('#fav').onclick = () => saveOutfit(current); $('#share').onclick = guard(() => share(current));
+  $('#plus').onclick = addPiece; $('#later').onclick = pickDay; $('#fav').onclick = () => saveOutfit(current); $('#share').onclick = guard(() => share(current));
 }
 async function wear(d, ids) {
   const was = plans[d]?.worn ? plans[d].ids : [];
@@ -80,9 +88,9 @@ async function wear(d, ids) {
   plans[d] = { date: d, ids: [...ids], worn: true }; await DB.put('plans', plans[d]); changed();
 }
 function swap(id) {
-  const cat = byId(id).cat, list = items.filter(i => i.cat === cat && !i.wash), opt = ['layer', 'shoes', 'extra'].includes(cat);
+  const cat = byId(id).cat, list = items.filter(i => i.cat === cat && !i.wash), opt = !['top', 'bottom', 'dress'].includes(cat);
   open(`<div class="head"><h2>Swap the ${CATS.find(c => c.id === cat).one.toLowerCase()}</h2><button class="link" id="x">Close</button></div><div class="grid">${list.map(i => `<button data-id="${i.id}" aria-pressed="${i.id === id}">${img(i)}</button>`).join('')}</div>${opt ? '<button class="btn alt" id="rm">Leave it out</button>' : ''}`);
-  $('#x').onclick = close; $$('.grid button', body).forEach(b => b.onclick = () => { current = current.map(x => x === id ? b.dataset.id : x); close(); fit(); });
+  $('#x').onclick = close; $$('.grid button', body).forEach(b => b.onclick = () => { const n = b.dataset.id; current = withSuit(current.map(x => x === id ? n : x), n, id); close(); fit(); });
   if (opt) $('#rm').onclick = () => { current = current.filter(x => x !== id); close(); fit(); };
 }
 function pickDay() {
@@ -95,8 +103,7 @@ async function weather() {
   } catch { if ($('#wx')) $('#wx').textContent = 'Use my weather'; toast('Could not get the weather. Pick how it feels instead.'); }
 }
 async function share(ids) {
-  const W = 1080, H = 1350, c = Studio.canvas(W, H), g = c.getContext('2d'), s = ids.map(byId), L = s.some(i => i.cat === 'layer');
-  const box = { top: L ? [.3, .03, .42, .43] : [.18, .03, .5, .43], bottom: L ? [.32, .47, .38, .5] : [.22, .47, .42, .5], dress: [.24, .03, .48, .92], layer: [.01, .06, .32, .54], shoes: [.71, .72, .27, .24], extra: [.73, .08, .25, .28] };
+  const W = 1080, H = 1350, c = Studio.canvas(W, H), g = c.getContext('2d'), s = ids.map(byId), box = places(s);
   g.fillStyle = '#f6f9fd'; g.fillRect(0, 0, W, H);
   for (const i of s) { const m = new Image(); m.src = urls[i.id]; await m.decode(); const [x, y, w, h] = box[i.cat], k = Math.min(w * W / m.width, h * H / m.height); g.drawImage(m, (x + w / 2) * W - m.width * k / 2, (y + h / 2) * H - m.height * k / 2, m.width * k, m.height * k); }
   await send(new File([await Studio.blob(c, 'image/jpeg', .92)], 'outfit.jpg', { type: 'image/jpeg' }));
@@ -110,59 +117,84 @@ function download(file) { const a = Object.assign(document.createElement('a'), {
 /* closet */
 function closet() {
   if (!items.length) return today();
-  view.innerHTML = `<div class="head"><h1>Closet</h1><button class="link" id="more">Backup and settings</button></div>${chips('tab', [['pieces', 'Pieces'], ['outfits', `Outfits${outfits.length ? ' (' + outfits.length + ')' : ''}`]], tab)}<div id="notes">${Backup.due() ? `<section class="note"><p>${esc(Backup.due())}</p><div class="row"><button class="btn" id="bknow">Save backup</button><button class="btn alt" id="bklater">Later</button></div></section>` : ''}</div><input type="text" id="q" placeholder="Search by name or colour" aria-label="Search your closet" value="${esc(filter)}"><div id="basket"></div><div id="rails"></div>`;
+  view.innerHTML = `<div class="head"><h1>Closet</h1><button class="link" id="more">Backup and settings</button></div>${chips('tab', [['pieces', 'Pieces'], ['outfits', `Outfits${outfits.length ? ' (' + outfits.length + ')' : ''}`]], tab)}<div id="notes">${Backup.due() ? `<section class="note"><p>${esc(Backup.due())}</p><div class="row"><button class="btn" id="bknow">Save backup</button><button class="btn alt" id="bklater">Later</button></div></section>` : ''}</div><input type="text" id="q" placeholder="Search by title, brand or colour" aria-label="Search your closet" value="${esc(filter)}"><div id="basket"></div><div id="rails"></div>`;
   $('#more').onclick = more; wireNotices(closet); wire(view, 'tab', v => { tab = v; closet(); });
   if (tab === 'outfits') { $('#q').remove(); return drawOutfits($('#rails')); }
   const draw = () => {
     const dirty = items.filter(i => i.wash);
     $('#basket').innerHTML = dirty.length ? `<div class="head basket"><button class="chip" id="only" aria-pressed="${washOnly}">In the laundry: ${dirty.length}</button><button class="link" id="clean">Mark all clean</button></div>` : '';
     if (dirty.length) { $('#only').onclick = () => { washOnly = !washOnly; draw(); }; $('#clean').onclick = guard(async () => { for (const i of dirty) { i.wash = false; await DB.put('items', i); } washOnly = false; changed(); current = null; draw(); toast('Everything is clean'); }); } else washOnly = false;
-    const q = filter.trim().toLowerCase(), hit = items.filter(i => (!washOnly || i.wash) && (!q || `${i.name} ${i.tone.name}`.toLowerCase().includes(q)));
-    $('#rails').innerHTML = CATS.map(c => { const l = hit.filter(i => i.cat === c.id).sort((a, b) => a.wash - b.wash || b.created - a.created), flat = ['shoes', 'extra'].includes(c.id); return l.length ? `<section class="rail"><h2>${c.name} <span>${l.length}</span></h2><div class="bar"></div><div class="hang">${l.map(i => `<button class="peg ${flat ? 'flat' : ''} ${i.wash ? 'wash' : ''}" data-id="${i.id}">${flat ? '' : HANGER}${img(i)}${i.wash ? '<span class="flag">Laundry</span>' : ''}<b>${esc(i.name)}</b></button>`).join('')}</div></section>` : ''; }).join('') || '<p style="margin-top:20px">Nothing matches that search.</p>';
-    $$('.peg').forEach(b => b.onclick = () => piece(b.dataset.id));
+    const q = filter.trim().toLowerCase(), hit = items.filter(i => (!washOnly || i.wash) && (!q || `${i.name} ${i.brand || ''} ${i.tone.name} ${suitOf(i.id) ? suitOf(i.id).name + ' ' + suitOf(i.id).brand + ' suit' : ''}`.toLowerCase().includes(q)));
+    /* a set suit hangs once, on its own rail */
+    const hung = suits.filter(s => hit.some(i => i.suit === s.id)).sort((a, b) => b.created - a.created), solo = i => washOnly || !suitOf(i.id) || suitOf(i.id).split;
+    $('#rails').innerHTML = ((hung.length ? `<section class="rail"><h2>Suits <span>${hung.length}</span></h2><div class="bar"></div><div class="hang">${hung.map(s => { const w = parts(s).some(i => i.wash); return `<button class="peg suit ${w ? 'wash' : ''}" data-suit="${s.id}">${HANGER}${duo(s)}${w ? '<span class="flag">Laundry</span>' : ''}<b>${esc(s.name)}</b><small>${esc(s.brand)}</small></button>`; }).join('')}</div></section>` : '') + CATS.map(c => { const l = hit.filter(i => i.cat === c.id && solo(i)).sort((a, b) => a.wash - b.wash || b.created - a.created), flat = ['shoes', 'hat', 'extra'].includes(c.id); return l.length ? `<section class="rail"><h2>${c.name} <span>${l.length}</span></h2><div class="bar"></div><div class="hang">${l.map(i => `<button class="peg ${flat ? 'flat' : ''} ${i.wash ? 'wash' : ''}" data-id="${i.id}">${flat ? '' : HANGER}${img(i)}${i.wash ? '<span class="flag">Laundry</span>' : ''}<b>${esc(i.name)}</b><small>${esc(i.brand || '')}</small></button>`).join('')}</div></section>` : ''; }).join('')) || '<p style="margin-top:20px">Nothing matches that search.</p>';
+    $$('.peg').forEach(b => b.onclick = () => b.dataset.suit ? openSuit(suits.find(s => s.id === b.dataset.suit)) : piece(b.dataset.id));
   };
   $('#q').oninput = e => { filter = e.target.value; draw(); }; draw();
 }
 function piece(id) {
-  const i = byId(id), n = i.worn?.length || 0;
-  open(`<div class="head"><h2>${esc(i.name)}</h2><button class="link" id="x">Close</button></div><img class="big" src="${urls[id]}" alt=""><p>${n ? `Worn ${n} ${n === 1 ? 'time' : 'times'}, last on ${new Date(i.worn.at(-1) + 'T12:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : 'Not worn yet.'} <span class="muted">${WARM[i.warm - 1]}, ${DRESS[i.dress - 1].toLowerCase()}, ${i.tone.name}.</span></p>
+  const i = byId(id), n = i.worn?.length || 0, s = suitOf(id);
+  open(`<div class="head"><h2>${esc(i.name)}</h2><button class="link" id="x">Close</button></div>${i.brand ? `<p class="muted">${esc(i.brand)}</p>` : ''}${backs[id] ? chips('sd', [['', 'Front'], ['b', 'Back']], '') : ''}<img class="big" id="big" src="${urls[id]}" alt="${esc(i.name)}">${backs[id] ? '' : '<button class="link" id="ab">Add back photo</button>'}${s ? `<button class="link" id="ts">Part of ${esc(s.name)}</button>` : ''}<p>${n ? `Worn ${n} ${n === 1 ? 'time' : 'times'}, last on ${new Date(i.worn.at(-1) + 'T12:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : 'Not worn yet.'} <span class="muted">${WARM[i.warm - 1]}, ${DRESS[i.dress - 1].toLowerCase()}, ${i.tone.name}.</span></p>
   <div class="row" style="margin-top:14px"><button class="btn" id="wash">${i.wash ? 'Mark as clean' : 'To laundry'}</button><button class="btn alt" id="edit">Edit</button></div>${rulesHtml(id)}<button class="btn bad" id="del">Delete</button>`);
   wireRules(id);
   $('#x').onclick = close;
   $('#wash').onclick = guard(async () => { i.wash = !i.wash; await DB.put('items', i); changed(); current = null; close(); closet(); toast(i.wash ? 'In the laundry. It will not be suggested.' : 'Clean and back in rotation'); });
-  $('#edit').onclick = guard(async () => { const p = await DB.get('photos', id); edit(p.orig, i); });
+  wire(body, 'sd', v => $('#big').src = v ? backs[id] : urls[id]); if (s) $('#ts').onclick = () => openSuit(s);
+  const change = guard(async (side, extra) => { const p = await DB.get('photos', id); edit(p.orig, i, { side, back: p.borig, ...extra }); });
+  $('#edit').onclick = () => change('front'); if ($('#ab')) $('#ab').onclick = async () => { await change('front'); $('#sb').click(); };
   let sure = false; $('#del').onclick = guard(async e => {
     if (!sure) { sure = true; e.target.textContent = 'Tap again to delete for good'; return; }
-    await DB.dropItem(id); await forgetPiece(id); changed(); URL.revokeObjectURL(urls[id]); delete urls[id]; items = items.filter(x => x.id !== id); current = null;
+    await DB.dropItem(id); await forgetPiece(id); changed(); setUrls({ id }); items = items.filter(x => x.id !== id); current = null;
     for (const p of Object.values(plans)) if (p.ids.includes(id)) { p.ids = p.ids.filter(x => x !== id); if (p.ids.length) await DB.put('plans', p); else { delete plans[p.date]; await DB.del('plans', p.date); } }
     close(); route();
   });
 }
 /* add and edit */
 let ed = null;
-const add = () => $('#pick').click();
+const goCloset = () => { current = null; location.hash === '#closet' ? closet() : location.hash = '#closet'; };
+const brands = () => [...new Set([...items, ...suits].map(i => i.brand).filter(Boolean))].sort();
+const brandField = v => `<label class="f"><span>Brand</span><input type="text" id="br" maxlength="60" list="brands" autocomplete="off" value="${esc(v || '')}"></label><datalist id="brands">${brands().map(b => `<option value="${esc(b)}">`).join('')}</datalist>`;
+function add() {
+  open(`${head('What are you adding?')}<div class="stack"><button class="btn wide" id="one">Clothes, shoes or hats</button><p class="muted">Pick one photo or several. Each photo becomes its own piece, and you can add a back photo to any of them.</p><button class="btn alt wide" id="two">A full suit</button><p class="muted">Jacket and pants, kept together as a set.</p></div>`);
+  $('#x').onclick = close; $('#one').onclick = () => { close(); $('#pick').click(); }; $('#two').onclick = () => suitForm();
+}
 $('#add').onclick = add;
-$('#pick').onchange = guard(async e => { const q = [...e.target.files]; e.target.value = ''; for (let n = 0; n < q.length; n++) { const go = await edit(q[n], null, q.length > 1 ? `${n + 1} of ${q.length}` : ''); if (go === 'stop') break; } if (items.length) { current = null; location.hash === '#closet' ? closet() : location.hash = '#closet'; } });
-function edit(file, item, count = '') {
+$('#pick').onchange = guard(async e => { const q = [...e.target.files]; e.target.value = ''; for (let n = 0; n < q.length; n++) { const go = await edit(q[n], null, { count: q.length > 1 ? `${n + 1} of ${q.length}` : '' }); if (go === 'stop') break; } if (items.length) goCloset(); });
+
+/* One editor for both sides of a piece. o: count, cat (fixed), heading, side, back (stored back photo).
+   Resolves with the piece's id, or 'skip' or 'stop'. */
+function edit(file, item, o = {}) {
   return new Promise(done => {
-    const last = pref.get('last', { cat: 'top', warm: 2, dress: 1 }), st = { cat: item?.cat || last.cat, warm: item?.warm || last.warm, dress: item?.dress || last.dress, tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto', ...structuredClone(item?.edit?.ai ? {} : item?.edit || {}) };
-    let src, out, cutc, tool = '', raw = false, busy = false, again = false, reload = false, gone = false; ed = st;
-    open(`<div class="head"><h2>${item ? 'Edit' : 'New piece'} ${count ? `<span class="muted">${count}</span>` : ''}</h2><button class="link" id="skip">${item ? 'Cancel' : count ? 'Skip' : 'Cancel'}</button></div>
+    const plain = { tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto' }, keep = s => ({ tol: s.tol, iron: s.iron, straight: s.straight, rot: s.rot, strokes: s.strokes, mode: s.mode });
+    const last = o.cat ? { cat: o.cat, warm: 2, dress: 3 } : pref.get('last', { cat: 'top', warm: 2, dress: 1 }), meta = { cat: o.cat || item?.cat || last.cat, warm: item?.warm || last.warm, dress: item?.dress || last.dress };
+    /* v counts changes, d is the change last ironed: a side is finished when they match */
+    const make = (f, set) => ({ file: f, st: { ...plain, ...structuredClone(set?.ai ? {} : set || {}) }, src: null, out: null, cutc: null, v: 0, d: 0 });
+    const S = { front: make(file, item?.edit), back: o.back ? make(o.back, item?.back) : null };
+    let side = 'front', me = S.front, tool = '', raw = false, busy = false, again = false, gone = false, loaded = null, dropBack = false; ed = meta;
+    open(`<div class="head"><h2>${o.heading || (item ? 'Edit' : 'New piece')} ${o.count ? `<span class="muted">${o.count}</span>` : ''}</h2><button class="link" id="skip">${o.count ? 'Skip' : 'Cancel'}</button></div>
+    <div class="chips" id="sides"><button type="button" class="chip" id="sf">Front</button><button type="button" class="chip" id="sb"></button></div>
     <div class="stage" id="stage"><span class="busy">Ironing…</span></div><div id="warn" class="warn" hidden></div>
-    <div class="tools"><button class="link" id="ba">See original</button><button class="link" id="turn">Turn</button><button class="link" id="er" aria-pressed="false">Erase</button><button class="link" id="ke" aria-pressed="false">Bring back</button><button class="link" id="un" hidden>Undo</button></div>
-    <label class="f"><span>Iron</span><input type="range" id="iron" min="0" max="100" value="${st.iron}"></label>
-    <fieldset><legend>Background</legend>${chips('mode', [['auto', 'Automatic'], ['plain', 'Plain'], ['smart', 'Busy']], st.mode)}</fieldset>
-    <label class="f"><span>Background removal</span><input type="range" id="tol" min="0" max="100" value="${st.tol}"></label>
-    <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="str" ${st.straight ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--lining)">Hang it straight</label>
-    <fieldset><legend>What is it?</legend>${chips('cat', CATS.map(c => [c.id, c.one]), st.cat)}</fieldset>
-    <fieldset><legend>How warm?</legend>${chips('warm', WARM.map((n, i) => [i + 1, n]), st.warm)}</fieldset>
-    <fieldset><legend>Dress level</legend>${chips('dress', DRESS.map((n, i) => [i + 1, n]), st.dress)}</fieldset>
-    <label class="f"><span>Name</span><input type="text" id="nm" maxlength="60" value="${esc(item?.name || '')}"></label>
-    <div class="row" style="margin-top:16px"><button class="btn" id="save" disabled>${item ? 'Save changes' : 'Hang it up'}</button></div>`);
-    const stage = $('#stage'), show = el => stage.replaceChildren(el);
-    const auto = () => out ? `${out.tone.name[0].toUpperCase() + out.tone.name.slice(1)}${out.also ? ' and ' + out.also : ''} ${{ top: 'top', bottom: 'bottoms', dress: 'dress', layer: 'layer', shoes: 'shoes', extra: 'extra' }[st.cat]}` : '';
+    <div class="tools"><button class="link" id="ba">See original</button><button class="link" id="turn">Turn</button><button class="link" id="er" aria-pressed="false">Erase</button><button class="link" id="ke" aria-pressed="false">Bring back</button><button class="link" id="un" hidden>Undo</button><button class="link" id="nob" hidden>Remove back photo</button></div>
+    <label class="f"><span>Title</span><input type="text" id="nm" maxlength="60" value="${esc(item?.name || '')}"></label>${brandField(item?.brand)}
+    ${o.cat ? '' : `<fieldset><legend>What is it?</legend>${chips('cat', CATS.map(c => [c.id, c.one]), meta.cat)}</fieldset>`}
+    <fieldset><legend>How warm?</legend>${chips('warm', WARM.map((n, i) => [i + 1, n]), meta.warm)}</fieldset>
+    <fieldset><legend>Dress level</legend>${chips('dress', DRESS.map((n, i) => [i + 1, n]), meta.dress)}</fieldset>
+    <details><summary>Adjust the photo</summary><label class="f"><span>Iron</span><input type="range" id="iron" min="0" max="100"></label>
+    <fieldset><legend>Background</legend>${chips('mode', [['auto', 'Automatic'], ['plain', 'Plain'], ['smart', 'Busy']], '')}</fieldset>
+    <label class="f"><span>Background removal</span><input type="range" id="tol" min="0" max="100"></label>
+    <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="str" style="width:22px;height:22px;accent-color:var(--lining)">Hang it straight</label></details>
+    <div class="row" style="margin-top:16px"><button class="btn" id="save" disabled>${item ? 'Save changes' : 'Hang it up'}</button></div><input type="file" id="bk" accept="image/*" hidden>`);
+    const stage = $('#stage'), show = el => stage.replaceChildren(el), KIND = { top: 'top', bottom: 'bottoms', dress: 'dress', jacket: 'blazer', layer: 'layer', shoes: 'shoes', hat: 'hat', extra: 'accessory' };
+    const cap = s => s[0].toUpperCase() + s.slice(1);
+    const auto = () => { const f = S.front.out; return f ? `${cap(f.tone.name)}${f.also ? ' and ' + f.also : ''} ${o.part || KIND[meta.cat]}` : item?.name || ''; };
+    /* put this side's settings into the controls */
+    const sync = () => {
+      const st = me.st; $('#iron').value = st.iron; $('#tol').value = st.tol; $('#str').checked = st.straight; $$('[data-group=mode] .chip', body).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.mode));
+      $('#sf').setAttribute('aria-pressed', side === 'front'); $('#sb').setAttribute('aria-pressed', side === 'back'); $('#sb').textContent = S.back ? 'Back' : 'Add back photo'; $('#nob').hidden = side !== 'back'; $('#un').hidden = !st.strokes.length;
+    };
+    const turnTo = s => { side = s; me = S[s]; tool = ''; raw = false; $('#ba').textContent = 'See original'; setTool(''); $('#warn').hidden = true; sync(); if (!me.v) me.v = 1; if (me.v !== me.d || !me.src) go(); else judge(); };
     const paint = () => {
-      if (!out) return;
+      const { out, src, cutc, st } = me; if (!out) return;
       if (raw && !tool) return show(src);
       if (!tool) return cutc ? show(cutc) : show(src);
       const c = Studio.canvas(src.width, src.height), g = c.getContext('2d'); c.className = 'paint'; g.drawImage(src, 0, 0);
@@ -170,46 +202,58 @@ function edit(file, item, count = '') {
       let s = null; const at = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
       c.onpointerdown = e => { c.setPointerCapture(e.pointerId); s = { keep: tool === 'keep', r: 12 / c.getBoundingClientRect().width, pts: [at(e)] }; mark(); };
       c.onpointermove = e => { if (s) { s.pts.push(at(e)); mark(); } };
-      c.onpointerup = c.onpointercancel = () => { if (!s) return; st.strokes.push(s); s = null; go(); };
+      c.onpointerup = c.onpointercancel = () => { if (!s) return; st.strokes.push(s); s = null; touch(); };
       const mark = () => { const [x, y] = s.pts.at(-1); g.fillStyle = s.keep ? '#f6f9fdcc' : '#a3214fcc'; g.beginPath(); g.arc(x * c.width, y * c.height, s.r * c.width, 0, 7); g.fill(); };
     };
-    const go = async (load = false) => {
-      reload ||= load; if (busy) { again = true; return; } busy = true;
-      const flag = Object.assign(document.createElement('span'), { className: 'busy', textContent: st.mode === 'smart' || !out ? 'Ironing…' : 'Working…' }); stage.append(flag);
+    const judge = () => {
+      const { out, cutc, st } = me; if (!out) return;
+      const w = $('#warn'), bad = out.note ? 'The tool for busy backgrounds needs a connection the first time. Connect, then tap Busy again under Adjust the photo.' : !cutc || out.cover < .02 ? 'Nothing found. Retake the photo on a plain surface in a different colour, or lower the background removal under Adjust the photo.' : out.cover > .88 ? 'The background is still there. Tap Busy under Adjust the photo, or retake the photo with space around the piece.' : '';
+      w.hidden = !bad; w.textContent = bad; $('#save').disabled = !cutc; $('#nm').placeholder = auto(); $('#un').hidden = !st.strokes.length; paint();
+    };
+    const go = async () => {
+      if (busy) { again = true; return; } busy = true;
+      const flag = Object.assign(document.createElement('span'), { className: 'busy', textContent: 'Ironing…' }); stage.append(flag);
       try {
         do {
-          again = false; const fresh = reload; reload = false; if (fresh) src = await Studio.open(file, st.rot);
-          const r = await Studio.run({ tol: st.tol, iron: st.iron, straight: st.straight, strokes: st.strokes, mode: st.mode }, fresh ? Studio.pixels(src) : null); if (gone) return;
-          out = r; out.tone = toneOf(r.lab); out.also = r.second && toneOf(r.second).name; if (out.also === out.tone.name) out.also = ''; cutc = Studio.trim(r);
+          again = false; const m = me, v = m.v, key = m.st.rot, fresh = loaded !== m || m.turned !== key || !m.src;
+          if (fresh) { m.src = await Studio.open(m.file, key); m.turned = key; loaded = m; }
+          const r = await Studio.run({ ...keep(m.st) }, fresh ? Studio.pixels(m.src) : null); if (gone) return;
+          r.tone = toneOf(r.lab); r.also = r.second && toneOf(r.second).name; if (r.also === r.tone.name) r.also = ''; m.out = r; m.cutc = Studio.trim(r); m.d = v;
         } while (again);
-        const w = $('#warn'), bad = out.note ? 'The tool for busy backgrounds needs a connection the first time. Connect, then tap Busy again.' : !cutc || out.cover < .02 ? 'No garment found. Lower the background removal, or retake the photo on a plain surface in a different colour.' : out.cover > .88 ? 'The background is still there. Raise the background removal, or tap Busy, or retake the photo with space around the garment.' : '';
-        w.hidden = !bad; w.textContent = bad; $('#save').disabled = !cutc; $('#nm').placeholder = auto(); $('#un').hidden = !st.strokes.length; paint();
-      } catch (e) { if (!gone) { console.error(e); $('#warn').hidden = false; $('#warn').textContent = 'This photo could not be opened. Try a JPEG or take a new one.'; } } finally { busy = false; flag.remove(); }
+        judge();
+      } catch (e) { loaded = null; if (!gone) { console.error(e); $('#warn').hidden = false; $('#warn').textContent = 'This photo could not be opened. Try a JPEG or take a new one.'; } } finally { busy = false; flag.remove(); }
     };
-    let timer; const soon = () => { clearTimeout(timer); timer = setTimeout(go, 120); };
-    $('#iron').oninput = e => { st.iron = +e.target.value; soon(); }; $('#tol').oninput = e => { st.tol = +e.target.value; soon(); };
-    $('#str').onchange = e => { st.straight = e.target.checked; go(); };
-    wire(body, 'mode', v => { st.mode = v; go(); });
-    $('#turn').onclick = () => { st.rot = (st.rot + 1) % 4; st.strokes = []; go(true); };
-    $('#ba').onclick = e => { raw = !raw; e.target.textContent = raw ? 'See ironed' : 'See original'; if (tool) setTool(''); paint(); };
+    const idle = () => new Promise(ok => { const t = () => busy ? setTimeout(t, 40) : ok(); t(); });
+    let timer; const touch = () => { me.v++; clearTimeout(timer); go(); }, soon = () => { me.v++; clearTimeout(timer); timer = setTimeout(go, 120); };
+    $('#iron').oninput = e => { me.st.iron = +e.target.value; soon(); }; $('#tol').oninput = e => { me.st.tol = +e.target.value; soon(); };
+    $('#str').onchange = e => { me.st.straight = e.target.checked; touch(); };
+    wire(body, 'mode', v => { me.st.mode = v; touch(); });
+    $('#turn').onclick = () => { me.st.rot = (me.st.rot + 1) % 4; me.st.strokes = []; touch(); };
+    $('#ba').onclick = () => { raw = !raw; if (tool) setTool(''); $('#ba').textContent = raw ? 'See ironed' : 'See original'; paint(); };
     const setTool = t => { tool = t; for (const [id, v] of [['er', 'erase'], ['ke', 'keep']]) { $('#' + id).setAttribute('aria-pressed', t === v); $('#' + id).textContent = t === v ? 'Done' : v === 'keep' ? 'Bring back' : 'Erase'; } paint(); };
     $('#er').onclick = () => setTool(tool === 'erase' ? '' : 'erase'); $('#ke').onclick = () => setTool(tool === 'keep' ? '' : 'keep');
-    $('#un').onclick = () => { st.strokes.pop(); go(); };
-    wire(body, 'cat', v => { st.cat = v; $('#nm').placeholder = auto(); }); wire(body, 'warm', v => st.warm = +v); wire(body, 'dress', v => st.dress = +v);
+    $('#un').onclick = () => { me.st.strokes.pop(); touch(); };
+    $('#sf').onclick = () => side === 'front' || turnTo('front'); $('#sb').onclick = () => S.back ? side === 'back' || turnTo('back') : $('#bk').click();
+    $('#bk').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { S.back = make(f, { mode: S.front.st.mode }); S.back.isNew = true; dropBack = false; turnTo('back'); } };
+    $('#nob').onclick = () => { S.back = null; dropBack = true; turnTo('front'); };
+    wire(body, 'cat', v => { meta.cat = v; $('#nm').placeholder = auto(); }); wire(body, 'warm', v => meta.warm = +v); wire(body, 'dress', v => meta.dress = +v);
     const end = r => { gone = true; ed = null; clearTimeout(timer); close(); done(r); };
-    $('#skip').onclick = () => end(count ? 'skip' : 'stop');
+    $('#skip').onclick = () => end(o.count ? 'skip' : 'stop');
     $('#save').onclick = guard(async e => {
       e.target.disabled = true;
       try {
-        clearTimeout(timer); go(); await new Promise(ok => { const t = () => busy ? setTimeout(t, 40) : ok(); t(); });
-        const id = item?.id || uid(), cut = await Studio.blob(cutc, 'image/webp', .9);
-        let orig = file; if (!item) { const c = await Studio.open(file, 0); orig = await Studio.blob(c, 'image/jpeg', .9); }
-        const it = { worn: [], wash: false, created: Date.now(), ...item, id, name: $('#nm').value.trim() || auto(), cat: st.cat, warm: st.warm, dress: st.dress, color: out.hex, tone: out.tone, edit: { tol: st.tol, iron: st.iron, straight: st.straight, rot: st.rot, strokes: st.strokes, mode: st.mode } };
-        await DB.saveItem(it, { id, orig, cut }); changed(); if (urls[id]) URL.revokeObjectURL(urls[id]); urls[id] = URL.createObjectURL(cut); items = items.filter(x => x.id !== id).concat(it);
-        pref.set('last', { cat: st.cat, warm: st.warm, dress: st.dress }); end('saved'); if (item) route();
+        clearTimeout(timer); await idle();
+        for (const s of [S.front, S.back]) if (s && s.v !== s.d) { me = s; await go(); await idle(); if (s.v !== s.d || !s.cutc) throw new Error('one of the photos could not be cut out'); }
+        if (S.front.v && !S.front.cutc || S.back?.v && !S.back.cutc) throw new Error('one of the photos has nothing in it. Check Front and Back');
+        const id = item?.id || uid(), old = item ? await DB.get('photos', id) : {}, ph = { ...old, id }, small = async f => Studio.blob(await Studio.open(f, 0), 'image/jpeg', .9);
+        if (S.front.cutc) ph.cut = await Studio.blob(S.front.cutc, 'image/webp', .9); if (!item) ph.orig = await small(file);
+        if (S.back?.cutc) ph.bcut = await Studio.blob(S.back.cutc, 'image/webp', .9); if (S.back?.isNew) ph.borig = await small(S.back.file); if (dropBack && !S.back) { delete ph.bcut; delete ph.borig; }
+        const f = S.front.out, it = { worn: [], wash: false, created: Date.now(), ...item, id, name: $('#nm').value.trim() || auto(), brand: $('#br').value.trim(), cat: meta.cat, warm: meta.warm, dress: meta.dress, ...(f ? { color: f.hex, tone: f.tone } : {}), edit: keep(S.front.st), back: S.back ? keep(S.back.st) : null };
+        await DB.saveItem(it, ph); changed(); setUrls(ph); items = items.filter(x => x.id !== id).concat(it);
+        if (!o.cat) pref.set('last', { ...meta }); end(id); if (item) { current = null; route(); piece(id); }
       } finally { if (!gone) e.target.disabled = false; }
     });
-    go(true);
+    turnTo(o.side === 'back' && S.back ? 'back' : 'front');
   });
 }
 
