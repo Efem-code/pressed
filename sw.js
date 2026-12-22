@@ -2,14 +2,14 @@
 /* BUILD is rewritten by deploy.sh on every deploy. It has to change or the
    browser sees an identical service worker, keeps the old one, and the update
    never reaches the phone. */
-const BUILD = '20261221-6';
+const BUILD = '20261222-1';
 const PREFIX = 'pressed-';
 const CACHE = PREFIX + BUILD;
 /* The busy-background tool is about 20 MB. It is fetched the first time it is
    needed, then kept across updates. Change this name when vendor/ changes. */
 const TOOLS = 'pressed-tools-1';
 const SHELL = [
-  './', './index.html', './styles.css', './db.js', './stylist.js', './studio.js', './iron.js', './heic.js', './weather.js', './backup.js', './planner.js', './suits.js', './app.js', './fonts/familjen.woff2',
+  './', './index.html', './styles.css', './db.js', './stylist.js', './studio.js', './iron.js', './heic.js', './upright.js', './upright.bin', './weather.js', './backup.js', './planner.js', './suits.js', './app.js', './fonts/familjen.woff2',
   './manifest.webmanifest', './icon-192.png', './icon-512.png'
 ];
 

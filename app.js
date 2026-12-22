@@ -169,10 +169,11 @@ $('#pick').onchange = guard(async e => { const q = [...e.target.files]; e.target
    Resolves with the piece's id, or 'skip' or 'stop'. */
 function edit(file, item, o = {}) {
   return new Promise(done => {
-    const plain = { tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto', hanger: true }, keep = s => ({ tol: s.tol, iron: s.iron, straight: s.straight, rot: s.rot, strokes: s.strokes, mode: s.mode, hanger: s.hanger });
+    const plain = { tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto', hanger: true }, keep = s => ({ tol: s.tol, iron: s.iron, straight: s.straight, rot: s.rot, strokes: s.strokes, mode: s.mode, hanger: s.hanger, turned: s.turned });
     const last = o.cat ? { cat: o.cat, warm: 2, dress: 3 } : pref.get('last', { cat: 'top', warm: 2, dress: 1 }), meta = { cat: o.cat || item?.cat || last.cat, warm: item?.warm || last.warm, dress: item?.dress || last.dress };
     /* v counts changes, d is the change last ironed: a side is finished when they match */
-    const make = (f, set) => ({ file: f, st: { ...plain, ...structuredClone(set?.ai ? {} : set || {}) }, src: null, out: null, cutc: null, v: 0, d: 0 });
+    /* free: the app may turn this photo upright, because nobody has turned or painted it yet */
+    const make = (f, set) => { const st = { ...plain, ...structuredClone(set?.ai ? {} : set || {}) }; return { file: f, st, src: null, out: null, cutc: null, v: 0, d: 0, free: !st.turned && !st.rot && !st.strokes.length, spun: 0 }; };
     const S = { front: make(file, item?.edit), back: o.back ? make(o.back, item?.back) : null };
     let side = 'front', me = S.front, tool = '', raw = false, busy = false, again = false, gone = false, loaded = null, dropBack = false; ed = meta;
     open(`<div class="head"><h2>${o.heading || (item ? 'Edit' : 'New piece')} ${o.count ? `<span class="muted">${o.count}</span>` : ''}</h2><button class="link" id="skip">${o.count ? 'Skip' : 'Cancel'}</button></div>
@@ -222,7 +223,14 @@ function edit(file, item, o = {}) {
         do {
           again = false; const m = me, v = m.v, key = m.st.rot, fresh = loaded !== m || m.turned !== key || !m.src;
           if (fresh) { m.src = await Studio.open(m.file, key); m.turned = key; loaded = m; }
-          const r = await Studio.run({ ...keep(m.st), hanger: m.st.hanger && !loose() }, fresh ? Studio.pixels(m.src) : null); if (gone) return;
+          let px = fresh ? Studio.pixels(m.src) : null;
+          if (m.free && !loose()) {
+            /* first look, hanger and all: it is a good clue to which end is the top */
+            m.free = false; const q = await Studio.run({ ...keep(m.st), iron: 0, hanger: false }, px); px = null; if (gone) return;
+            const k = await Upright.turns(q).catch(() => 0); if (gone) return;
+            if (k && !m.st.turned && m.v === v) { m.st.rot = (m.st.rot + k) % 4; m.spun = k; m.v++; again = true; toast('Turned upright. If that is wrong, tap Turn.'); continue; }
+          }
+          const r = await Studio.run({ ...keep(m.st), hanger: m.st.hanger && !loose() }, px); if (gone) return;
           r.tone = toneOf(r.lab); r.also = r.second && toneOf(r.second).name; if (r.also === r.tone.name) r.also = ''; m.out = r; m.cutc = Studio.trim(r); m.d = v;
         } while (again);
         judge();
@@ -236,7 +244,7 @@ function edit(file, item, o = {}) {
     $('#str').onchange = e => { me.st.straight = e.target.checked; touch(); };
     $('#hgr').onchange = e => { me.st.hanger = e.target.checked; touch(); };
     wire(body, 'mode', v => { me.st.mode = v; touch(); });
-    $('#turn').onclick = () => { me.st.rot = (me.st.rot + 1) % 4; me.st.strokes = []; touch(); };
+    $('#turn').onclick = () => { me.free = false; me.spun = 0; me.st.turned = true; me.st.rot = (me.st.rot + 1) % 4; me.st.strokes = []; touch(); };
     $('#ba').onclick = () => { raw = !raw; if (tool) setTool(''); $('#ba').textContent = raw ? 'See ironed' : 'See original'; paint(); };
     const setTool = t => { tool = t; for (const [id, v] of [['er', 'erase'], ['ke', 'keep']]) { $('#' + id).setAttribute('aria-pressed', t === v); $('#' + id).textContent = t === v ? 'Done' : v === 'keep' ? 'Bring back' : 'Erase'; } paint(); };
     $('#er').onclick = () => setTool(tool === 'erase' ? '' : 'erase'); $('#ke').onclick = () => setTool(tool === 'keep' ? '' : 'keep');
@@ -244,7 +252,7 @@ function edit(file, item, o = {}) {
     $('#sf').onclick = () => side === 'front' || turnTo('front'); $('#sb').onclick = () => S.back ? side === 'back' || turnTo('back') : $('#bk').click();
     $('#bk').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { S.back = make(f, { mode: S.front.st.mode }); S.back.isNew = true; dropBack = false; turnTo('back'); } };
     $('#nob').onclick = () => { S.back = null; dropBack = true; turnTo('front'); };
-    wire(body, 'cat', v => { const was = loose(); meta.cat = v; $('#nm').placeholder = auto(); if (loose() !== was) { for (const s of [S.front, S.back]) if (s?.v) s.v++; go(); } }); wire(body, 'warm', v => meta.warm = +v); wire(body, 'dress', v => meta.dress = +v);
+    wire(body, 'cat', v => { const was = loose(); meta.cat = v; $('#nm').placeholder = auto(); if (loose() !== was) { for (const s of [S.front, S.back]) if (s) { if (loose() && s.spun) { s.st.rot = (s.st.rot + 4 - s.spun) % 4; s.st.strokes = []; s.spun = 0; s.free = true; } if (s.v) s.v++; } go(); } }); wire(body, 'warm', v => meta.warm = +v); wire(body, 'dress', v => meta.dress = +v);
     const end = r => { gone = true; ed = null; clearTimeout(timer); close(); done(r); };
     $('#skip').onclick = () => end(o.count ? 'skip' : 'stop');
     $('#save').onclick = guard(async e => {
