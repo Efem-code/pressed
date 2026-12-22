@@ -2,11 +2,14 @@
 /* BUILD is rewritten by deploy.sh on every deploy. It has to change or the
    browser sees an identical service worker, keeps the old one, and the update
    never reaches the phone. */
-const BUILD = '20261221-2';
+const BUILD = '20261221-3';
 const PREFIX = 'pressed-';
 const CACHE = PREFIX + BUILD;
+/* The busy-background tool is about 20 MB. It is fetched the first time it is
+   needed, then kept across updates. Change this name when vendor/ changes. */
+const TOOLS = 'pressed-tools-1';
 const SHELL = [
-  './', './index.html', './styles.css', './db.js', './stylist.js', './studio.js', './iron.js', './app.js', './fonts/familjen.woff2',
+  './', './index.html', './styles.css', './db.js', './stylist.js', './studio.js', './iron.js', './weather.js', './backup.js', './ai.js', './planner.js', './app.js', './fonts/familjen.woff2',
   './manifest.webmanifest', './icon-192.png', './icon-512.png'
 ];
 
@@ -27,7 +30,7 @@ self.addEventListener('activate', e => {
   /* Every app lives on the same origin (efem-code.github.io), so they share
      one CacheStorage. Only clear this app's old builds, never another app's. */
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== CACHE && k !== TOOLS).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -44,6 +47,10 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   if (new URL(req.url).origin !== location.origin) return;
 
+  if (new URL(req.url).pathname.includes('/vendor/')) {
+    e.respondWith(caches.open(TOOLS).then(async c => { const hit = await c.match(req.url); if (hit) return hit; const res = await fetch(req); if (res.ok) await c.put(req.url, res.clone()); return res; }));
+    return;
+  }
   /* The page itself: network first, so a fixed deploy always wins when
      online; the cached copy is only the offline fallback. */
   if (req.mode === 'navigate') {

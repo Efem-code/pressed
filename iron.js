@@ -89,29 +89,75 @@ function load({ data, w, h }) {
     const at = C.map(c => { let v = 0; for (let k = 0; k < 6; k++) v += c[k] * q[k]; return v; }), drop = at[0] - soft[0][i], z = (soft[0][i] + 16) / (at[0] + 16);
     shade[i] = drop > 0 && drop < 40 && Math.hypot(soft[1][i] - at[1] * z, soft[2][i] - at[2] * z) < 5 ? 1 : 0;
   }
-  src = { w, h, L, A, B, dist, shade, Ls: soft[0], noise: median(res) };
+  src = { w, h, L, A, B, dist, shade, soft, Ls: soft[0], noise: median(res), rough: Float32Array.from(res).sort()[res.length * .85 | 0], small: shrink(data, w, h), score: null };
 }
 
-function cut(tol, strokes) {
+/* Busy backgrounds: a small neural network (U2-Netp, on the phone) finds the
+   garment roughly, then local colour sharpens the edge. */
+const NET = 320;
+let net;
+function shrink(d, w, h) {
+  const t = new Float32Array(3 * NET * NET), mean = [0.485, 0.456, 0.406], sd = [0.229, 0.224, 0.225]; let hi = 1;
+  for (let y = 0; y < NET; y++) for (let x = 0; x < NET; x++) {
+    const x0 = x * w / NET | 0, x1 = Math.max(x0 + 1, (x + 1) * w / NET | 0), y0 = y * h / NET | 0, y1 = Math.max(y0 + 1, (y + 1) * h / NET | 0), s = [0, 0, 0]; let n = 0;
+    for (let v = y0; v < y1; v++) for (let u = x0; u < x1; u++) { const p = (v * w + u) * 4; s[0] += d[p]; s[1] += d[p + 1]; s[2] += d[p + 2]; n++; }
+    for (let c = 0; c < 3; c++) { const z = s[c] / n; t[c * NET * NET + y * NET + x] = z; if (z > hi) hi = z; }
+  }
+  for (let c = 0; c < 3; c++) for (let i = 0; i < NET * NET; i++) { const k = c * NET * NET + i; t[k] = (t[k] / hi - mean[c]) / sd[c]; }
+  return t;
+}
+async function find() {
+  if (!net) {
+    net = (async () => {
+      importScripts('vendor/ort.wasm.min.js');
+      ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = new URL('vendor/', location.href).href;
+      const r = await fetch('vendor/u2netp.onnx'); if (!r.ok) throw new Error('model ' + r.status);
+      return ort.InferenceSession.create(new Uint8Array(await r.arrayBuffer()), { executionProviders: ['wasm'] });
+    })();
+    net.catch(() => { net = null; });
+  }
+  const s = await net, o = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', src.small, [1, 3, NET, NET]) }), q = o[s.outputNames[0]].data;
+  let lo = 1e9, hi = -1e9; for (const v of q) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const { w, h, soft } = src, n = w * h, p = new Float32Array(n), k = hi - lo || 1;
+  for (let y = 0; y < h; y++) {
+    const v = Math.min(NET - 1.001, Math.max(0, (y + .5) * NET / h - .5)), y0 = v | 0, fy = v - y0;
+    for (let x = 0; x < w; x++) { const u = Math.min(NET - 1.001, Math.max(0, (x + .5) * NET / w - .5)), x0 = u | 0, fx = u - x0, j = y0 * NET + x0; p[y * w + x] = (((q[j] * (1 - fx) + q[j + 1] * fx) * (1 - fy) + (q[j + NET] * (1 - fx) + q[j + NET + 1] * fx) * fy) - lo) / k; }
+  }
+  /* what do sure-garment and sure-background look like near each pixel? */
+  const F = new Float32Array(n), G = new Float32Array(n), far = blur(p, w, h, Math.max(w, h) / 160), R = Math.max(w, h) / 45;
+  for (let i = 0; i < n; i++) { F[i] = p[i] > .9 && far[i] > .85 ? 1 : 0; G[i] = p[i] < .1 && far[i] < .15 ? 1 : 0; }
+  const wf = blur(F, w, h, R), wg = blur(G, w, h, R), df = new Float32Array(n), dg = new Float32Array(n);
+  soft.forEach((c, ch) => {
+    const a = blur(F.map((v, i) => v * c[i]), w, h, R), b = blur(G.map((v, i) => v * c[i]), w, h, R), z = ch ? 1 : .5;
+    for (let i = 0; i < n; i++) { if (wf[i] > 1e-3) df[i] += z * (c[i] - a[i] / wf[i]) ** 2; if (wg[i] > 1e-3) dg[i] += z * (c[i] - b[i] / wg[i]) ** 2; }
+  });
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const sure = wf[i] > 1e-3 && wg[i] > 1e-3, c = sure ? dg[i] / (df[i] + dg[i] + 60) : p[i], mix = p[i] > .97 || p[i] < .03 ? 0 : .55; out[i] = p[i] * (1 - mix) + c * mix; }
+  src.score = blur(out, w, h, 1);
+}
+
+function cut(tol, strokes, smart) {
   const { w, h, dist, shade, Ls, noise } = src, n = w * h, step = 2.5 * 2 ** ((tol - 50) / 25);
   const t = Math.min(20, Math.max(6, noise * 3 + 3)) * 2 ** ((tol - 50) / 25);
-  const bg = new Uint8Array(n), q = new Int32Array(n); let a = 0, b = 0;
+  const dist0 = smart ? new Uint8Array(n) : null, bg = new Uint8Array(n), q = new Int32Array(n); let a = 0, b = 0;
   /* A floor shadow fades in gradually; a garment starts with a sharp step. So
      follow shadow inwards only while the light changes gently. */
-  const add = (i, from = i) => { if (!bg[i] && (dist[i] < t || shade[i] && Math.abs(Ls[i] - Ls[from]) < step)) { bg[i] = 1; q[b++] = i; } };
+  const add = (i, from = i) => { if (!bg[i] && (smart ? !dist0[i] : dist[i] < t || shade[i] && Math.abs(Ls[i] - Ls[from]) < step)) { bg[i] = 1; q[b++] = i; } };
+  if (smart) { const lim = Math.max(.08, Math.min(.92, .45 + (tol - 50) / 110)); for (let i = 0; i < n; i++) { dist0[i] = src.score[i] < lim ? 0 : 1; } }
   for (let x = 0; x < w; x++) { add(x); add(n - 1 - x); }
   for (let y = 0; y < h; y++) { add(y * w); add(y * w + w - 1); }
   while (a < b) { const i = q[a++], x = i % w; if (x) add(i - 1, i); if (x < w - 1) add(i + 1, i); if (i >= w) add(i - w, i); if (i < n - w) add(i + w, i); }
   /* keep the big pieces (two for a pair of shoes), drop lint */
-  const lab = new Int32Array(n), size = [0];
+  const lab = new Int32Array(n), size = [0], off = [0];
   for (let s = 0; s < n; s++) if (!bg[s] && !lab[s]) {
     const id = size.length; a = b = 0; q[b++] = s; lab[s] = id;
     const go = i => { if (!bg[i] && !lab[i]) { lab[i] = id; q[b++] = i; } };
     while (a < b) { const i = q[a++], x = i % w; if (x) go(i - 1); if (x < w - 1) go(i + 1); if (i >= w) go(i - w); if (i < n - w) go(i + w); }
-    size.push(b);
+    let edge = 0; for (let j = 0; j < b; j++) { const x = q[j] % w, y = q[j] / w | 0; if (!x || !y || x === w - 1 || y === h - 1) edge++; }
+    size.push(b); off.push(edge > (w + h) / 60);
   }
   const big = size.reduce((m, v) => Math.max(m, v), 0), m = new Float32Array(n);
-  for (let i = 0; i < n; i++) m[i] = lab[i] && size[lab[i]] > big * 0.12 ? 1 : 0;
+  for (let i = 0; i < n; i++) m[i] = lab[i] && size[lab[i]] > big * 0.12 && (!off[lab[i]] || size[lab[i]] === big) ? 1 : 0;
   /* smooth the outline: this is what takes the ripple out of a hem */
   const sm = blur(m, w, h, Math.max(1, Math.max(w, h) / 420));
   for (let i = 0; i < n; i++) m[i] = sm[i] > 0.55 ? 1 : 0;
@@ -171,8 +217,12 @@ function dyes(m, Ls) {
   return { map, G };
 }
 
-function press({ tol = 50, iron = 90, straight = true, strokes = [] }) {
-  const { w, h, L, A, B } = src, n = w * h, m = cut(tol, strokes), unit = Math.max(w, h) / 1000;
+async function press({ tol = 50, iron = 90, straight = true, strokes = [], mode = 'auto' }) {
+  const { w, h, L, A, B } = src, n = w * h, unit = Math.max(w, h) / 1000;
+  let smart = mode === 'smart', note = '', m;
+  if (mode === 'auto') smart = src.auto ??= busy();
+  if (smart && !src.score) try { await find(); } catch (e) { smart = false; note = 'offline'; }
+  m = cut(tol, strokes, smart);
   const Ls = blur(L, w, h, 1), dy = dyes(m, Ls), out = new Uint8ClampedArray(n * 4);
   let S = null, hex = '#888888', lab = [55, 0, 0], second = null;
   if (dy) {
@@ -202,7 +252,16 @@ function press({ tol = 50, iron = 90, straight = true, strokes = [] }) {
     const x = i % w, y = i / w | 0; area++;
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
   }
-  return { w, h, data: out, box: area ? [x0, y0, x1, y1] : null, cover: area / n, angle: straight && area ? hang(m) : 0, hex, lab, second, mask: Uint8Array.from(m) };
+  return { w, h, data: out, box: area ? [x0, y0, x1, y1] : null, cover: area / n, angle: straight && area ? hang(m) : 0, hex, lab, second, smart, note, rough: src.rough, mask: Uint8Array.from(m) };
+}
+
+/* A plain floor gives an even border and one clean shape. Anything else needs the network. */
+function busy() {
+  const { w, h, rough } = src; if (rough > 5.5) return true;
+  const m = cut(50, []); let a = 0, e = 0;
+  for (let i = 0; i < w * h; i++) a += m[i];
+  for (let x = 0; x < w; x++) e += m[x] + m[(h - 1) * w + x]; for (let y = 0; y < h; y++) e += m[y * w] + m[y * w + w - 1];
+  a /= w * h; e /= 2 * (w + h); return a < .03 || a > .8 || e > .12;
 }
 
 /* Most clothes mirror left to right. Try small turns, keep the most symmetrical. */
@@ -223,10 +282,12 @@ function hang(m) {
   return z > 0.8 && z - flat > 0.01 ? best : 0;
 }
 
+/* one job at a time: the photo in hand must not change halfway */
+let line = Promise.resolve();
 onmessage = e => {
   const { id, img, opt } = e.data;
-  try {
-    if (img) load(img);
-    const r = press(opt); postMessage({ id, r }, [r.data.buffer, r.mask.buffer]);
-  } catch (err) { postMessage({ id, err: String(err && err.message || err) }); }
+  line = line.then(async () => {
+    try { if (img) load(img); const r = await press(opt); postMessage({ id, r }, [r.data.buffer, r.mask.buffer]); }
+    catch (err) { postMessage({ id, err: String(err && err.message || err) }); }
+  });
 };

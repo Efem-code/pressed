@@ -79,3 +79,17 @@ input[type=range] { width: 100%; height: 36px; accent-color: var(--lining); marg
 .big { display: block; width: 100%; height: 34dvh; object-fit: contain; margin: 8px 0; }
 #toast { position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); background: var(--thread); color: #fff; padding: 12px 18px; border-radius: 6px; z-index: 50; max-width: 90vw; box-shadow: 0 0 0 2px var(--wall); }
 .stack > * + * { margin-top: 12px; }
+h3 { font-size: 18px; font-weight: 600; margin: 22px 0 6px; } a { color: var(--lining); } ol { padding-left: 1.3em; }
+.note { background: var(--shirt); border-radius: 3px; padding: 14px; margin: 0 0 12px; } .note p { margin-bottom: 10px; }
+.pickwash { display: flex; gap: 8px; margin-bottom: 10px; } .pickwash button { flex: 0 1 84px; min-width: 0; height: 84px; padding: 5px; border-radius: 3px; background: var(--wall); } .pickwash img { width: 100%; height: 100%; object-fit: contain; } .pickwash [aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--lining); }
+.saved { display: block; width: 100%; text-align: left; border-top: 1px solid var(--fold); padding: 12px 0; } .saved b { display: block; font-weight: 600; }
+.saved .set { display: flex; gap: 4px; height: 96px; align-items: center; margin-top: 6px; } .saved .set img { flex: 0 1 76px; min-width: 0; height: 100%; object-fit: contain; } .saved .dirty { position: relative; flex: 0 1 76px; min-width: 0; height: 100%; } .saved .dirty img { width: 100%; opacity: .4; } .saved .dirty .flag { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 13px; padding: 3px 5px; }
+.rules { border-top: 1px solid var(--fold); margin-top: 16px; } .rules h3 { margin-top: 14px; } .rule { display: flex; align-items: center; gap: 10px; min-height: 56px; } .rule img { width: 44px; height: 48px; object-fit: contain; } .rule span { flex: 1; }
+.sky { display: block; color: var(--soft); font-size: 13px; line-height: 1.25; margin-top: 4px; } .day { grid-template-columns: 74px minmax(0, 1fr); }
+.trips { margin-top: 28px; } .trips h2 { margin-bottom: 8px; } .trips .btn { width: 100%; margin-top: 8px; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; } .add1 { grid-template-columns: minmax(0, 1fr) auto; margin: 6px 0 0; }
+input[type=date], input[type=number], input[type=password] { width: 100%; min-height: 48px; border: 2px solid var(--fold); border-radius: 6px; background: var(--shirt); padding: 0 12px; }
+.grid button { position: relative; } .grid .flag { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); } .grid .pk[aria-pressed=true] { box-shadow: none; } .pk[aria-pressed=true] img { opacity: .4; } .flag.ok { background: var(--thread); }
+.ticks label { display: flex; gap: 12px; align-items: center; min-height: 44px; } .ticks input { width: 22px; height: 22px; accent-color: var(--lining); flex: none; }
+#sub { margin: auto; width: calc(100% - 32px); border-radius: 14px; }
+.chips + .note, #notes:not(:empty) { margin-top: 12px; }
