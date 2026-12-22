@@ -27,13 +27,13 @@ const Backup = (() => {
   }
   const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }, ext = b => Object.keys(TYPES).find(k => TYPES[k] === b.type) || 'jpg';
   const everything = async () => ({ app: 'pressed', v: 3, items, suits, plans: Object.values(plans), outfits: await DB.all('outfits'), rules: await DB.all('rules'), trips: await DB.all('trips') });
-  async function save() {
+  async function build() {
     const files = [], photos = [], name = new Map(items.map(i => [i.id, i.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40) || 'piece']));
     for (const p of await DB.all('photos')) { const n = `${name.get(p.id) || 'piece'} ${p.id}`, e = { id: p.id }; for (const [k, dir] of [['cut', 'Ironed'], ['orig', 'Originals'], ['bcut', 'Ironed backs'], ['borig', 'Original backs']]) if (p[k]) { e[k] = `${dir}/${n}.${ext(p[k])}`; files.push([e[k], p[k]]); } photos.push(e); }
     files.unshift(['closet.json', new Blob([JSON.stringify({ ...await everything(), photos })])]);
-    download(new File([await zip(files)], `Pressed backup ${iso(new Date())}.zip`, { type: 'application/zip' }));
-    pref.set('backup', { at: Date.now(), edits: pref.get('edits', 0) });
+    return new File([await zip(files)], `Pressed backup ${iso(new Date())}.zip`, { type: 'application/zip' });
   }
+  const done = () => pref.set('backup', { at: Date.now(), edits: pref.get('edits', 0) });
   async function restore(file) {
     let j, read; const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
     if (head[0] === 80 && head[1] === 75) {
@@ -66,5 +66,5 @@ const Backup = (() => {
     const n = pref.get('edits', 0) - b.edits, d = Math.floor((Date.now() - b.at) / 864e5);
     return n >= 8 || n > 0 && d >= 14 ? `Your closet has changed since your last backup ${d ? d + (d === 1 ? ' day' : ' days') + ' ago' : 'today'}.` : '';
   }
-  return { save, restore, due, edited };
+  return { build, done, restore, due, edited };
 })();

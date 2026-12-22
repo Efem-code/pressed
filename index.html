@@ -25,6 +25,12 @@
 <input id="pick" type="file" accept="image/*" multiple hidden>
 <dialog id="sheet"><div id="sheet-body"></div></dialog>
 <div id="toast" role="status" hidden></div>
+<script>
+/* When a new version takes over, load it, but never while a photo is being edited. */
+{ const sw = navigator.serviceWorker, had = sw?.controller; let done = false;
+  sw?.addEventListener('controllerchange', () => { if (!had || done) return; const go = () => { if (document.querySelector('dialog[open]')) return setTimeout(go, 1500); if (!done) { done = true; location.reload(); } }; go(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sw?.getRegistration().then(r => r?.update()).catch(() => { }); }); }
+</script>
 <script src="db.js"></script>
 <script src="stylist.js"></script>
 <script src="studio.js"></script>

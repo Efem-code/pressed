@@ -43,10 +43,14 @@ function route() {
   ({ closet, week }[t] || today)(); scrollTo(0, 0);
 }
 
+/* iPhone and iPad (new iPads say they are Macs, but Macs have no touch) */
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+const installNote = () => isIOS && !navigator.standalone ? '<section class="note"><p><b>Add Pressed to your Home Screen first.</b> Safari can delete your closet if you do not open it for a week, and the Home Screen app starts with its own empty closet.</p><p style="margin:0">Tap the Share button in Safari, then Add to Home Screen.</p></section>' : '';
+
 /* today */
 const HANGER = '<svg viewBox="0 0 74 40" fill="none" stroke="#50617f" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M31 9a6 6 0 1 1 8 5.600q-2 .9-2 3.400L6 36h62L37 18"/></svg>';
 const ready = () => items.some(i => i.cat === 'dress' && !i.wash) || items.some(i => i.cat === 'top' && !i.wash) && items.some(i => i.cat === 'bottom' && !i.wash);
-const welcome = () => `<div class="empty"><svg viewBox="0 0 360 56" aria-hidden="true"><rect y="8" width="360" height="5" fill="#a47c2c"/>${[50, 145, 240].map(x => `<g transform="translate(${x} 5) scale(1.1)" fill="none" stroke="#50617f" stroke-width="2"><path d="M31 9a6 6 0 1 1 8 5.600q-2 .9-2 3.400L6 36h62L37 18"/></g>`).join('')}</svg>
+const welcome = () => `${installNote()}<div class="empty"><svg viewBox="0 0 360 56" aria-hidden="true"><rect y="8" width="360" height="5" fill="#a47c2c"/>${[50, 145, 240].map(x => `<g transform="translate(${x} 5) scale(1.1)" fill="none" stroke="#50617f" stroke-width="2"><path d="M31 9a6 6 0 1 1 8 5.600q-2 .9-2 3.400L6 36h62L37 18"/></g>`).join('')}</svg>
 <h1>Your closet is empty</h1><p>Lay one piece flat on a plain floor or bed in a different colour from the fabric. Take the photo from straight above. Pressed cuts it out and irons it.</p><button class="btn" data-add>Add your first piece</button></div>`;
 function today() {
   if (!items.length) { view.innerHTML = welcome(); $('[data-add]').onclick = add; return; }
@@ -165,7 +169,7 @@ $('#pick').onchange = guard(async e => { const q = [...e.target.files]; e.target
    Resolves with the piece's id, or 'skip' or 'stop'. */
 function edit(file, item, o = {}) {
   return new Promise(done => {
-    const plain = { tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto' }, keep = s => ({ tol: s.tol, iron: s.iron, straight: s.straight, rot: s.rot, strokes: s.strokes, mode: s.mode });
+    const plain = { tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto', hanger: true }, keep = s => ({ tol: s.tol, iron: s.iron, straight: s.straight, rot: s.rot, strokes: s.strokes, mode: s.mode, hanger: s.hanger });
     const last = o.cat ? { cat: o.cat, warm: 2, dress: 3 } : pref.get('last', { cat: 'top', warm: 2, dress: 1 }), meta = { cat: o.cat || item?.cat || last.cat, warm: item?.warm || last.warm, dress: item?.dress || last.dress };
     /* v counts changes, d is the change last ironed: a side is finished when they match */
     const make = (f, set) => ({ file: f, st: { ...plain, ...structuredClone(set?.ai ? {} : set || {}) }, src: null, out: null, cutc: null, v: 0, d: 0 });
@@ -182,14 +186,15 @@ function edit(file, item, o = {}) {
     <details><summary>Adjust the photo</summary><label class="f"><span>Iron</span><input type="range" id="iron" min="0" max="100"></label>
     <fieldset><legend>Background</legend>${chips('mode', [['auto', 'Automatic'], ['plain', 'Plain'], ['smart', 'Busy']], '')}</fieldset>
     <label class="f"><span>Background removal</span><input type="range" id="tol" min="0" max="100"></label>
-    <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="str" style="width:22px;height:22px;accent-color:var(--lining)">Hang it straight</label></details>
+    <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="str" style="width:22px;height:22px;accent-color:var(--lining)">Hang it straight</label>
+    <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="hgr" style="width:22px;height:22px;accent-color:var(--lining)">Take out the hanger</label></details>
     <div class="row" style="margin-top:16px"><button class="btn" id="save" disabled>${item ? 'Save changes' : 'Hang it up'}</button></div><input type="file" id="bk" accept="image/*" hidden>`);
     const stage = $('#stage'), show = el => stage.replaceChildren(el), KIND = { top: 'top', bottom: 'bottoms', dress: 'dress', jacket: 'blazer', layer: 'layer', shoes: 'shoes', hat: 'hat', extra: 'accessory' };
     const cap = s => s[0].toUpperCase() + s.slice(1);
     const auto = () => { const f = S.front.out; return f ? `${cap(f.tone.name)}${f.also ? ' and ' + f.also : ''} ${o.part || KIND[meta.cat]}` : item?.name || ''; };
     /* put this side's settings into the controls */
     const sync = () => {
-      const st = me.st; $('#iron').value = st.iron; $('#tol').value = st.tol; $('#str').checked = st.straight; $$('[data-group=mode] .chip', body).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.mode));
+      const st = me.st; $('#iron').value = st.iron; $('#tol').value = st.tol; $('#str').checked = st.straight; $('#hgr').checked = st.hanger; $$('[data-group=mode] .chip', body).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.mode));
       $('#sf').setAttribute('aria-pressed', side === 'front'); $('#sb').setAttribute('aria-pressed', side === 'back'); $('#sb').textContent = S.back ? 'Back' : 'Add back photo'; $('#nob').hidden = side !== 'back'; $('#un').hidden = !st.strokes.length;
     };
     const turnTo = s => { side = s; me = S[s]; tool = ''; raw = false; $('#ba').textContent = 'See original'; setTool(''); $('#warn').hidden = true; sync(); if (!me.v) me.v = 1; if (me.v !== me.d || !me.src) go(); else judge(); };
@@ -217,16 +222,19 @@ function edit(file, item, o = {}) {
         do {
           again = false; const m = me, v = m.v, key = m.st.rot, fresh = loaded !== m || m.turned !== key || !m.src;
           if (fresh) { m.src = await Studio.open(m.file, key); m.turned = key; loaded = m; }
-          const r = await Studio.run({ ...keep(m.st) }, fresh ? Studio.pixels(m.src) : null); if (gone) return;
+          const r = await Studio.run({ ...keep(m.st), hanger: m.st.hanger && !loose() }, fresh ? Studio.pixels(m.src) : null); if (gone) return;
           r.tone = toneOf(r.lab); r.also = r.second && toneOf(r.second).name; if (r.also === r.tone.name) r.also = ''; m.out = r; m.cutc = Studio.trim(r); m.d = v;
         } while (again);
         judge();
-      } catch (e) { loaded = null; if (!gone) { console.error(e); $('#warn').hidden = false; $('#warn').textContent = 'This photo could not be opened. Try a JPEG or take a new one.'; } } finally { busy = false; flag.remove(); }
+      } catch (e) { loaded = null; if (!gone) { console.error(e); $('#warn').hidden = false; $('#warn').textContent = /heic: offline/.test(e.message) ? 'Your phone saved this as HEIC. The tool that opens it needs a connection the first time. Connect and add the photo again.' : 'This photo could not be opened. Take a new one, or pick a JPEG.'; } } finally { busy = false; flag.remove(); }
     };
+    /* straps, laces and brims look like hooks, so leave these alone */
+    const loose = () => ['shoes', 'hat', 'extra'].includes(meta.cat);
     const idle = () => new Promise(ok => { const t = () => busy ? setTimeout(t, 40) : ok(); t(); });
     let timer; const touch = () => { me.v++; clearTimeout(timer); go(); }, soon = () => { me.v++; clearTimeout(timer); timer = setTimeout(go, 120); };
     $('#iron').oninput = e => { me.st.iron = +e.target.value; soon(); }; $('#tol').oninput = e => { me.st.tol = +e.target.value; soon(); };
     $('#str').onchange = e => { me.st.straight = e.target.checked; touch(); };
+    $('#hgr').onchange = e => { me.st.hanger = e.target.checked; touch(); };
     wire(body, 'mode', v => { me.st.mode = v; touch(); });
     $('#turn').onclick = () => { me.st.rot = (me.st.rot + 1) % 4; me.st.strokes = []; touch(); };
     $('#ba').onclick = () => { raw = !raw; if (tool) setTool(''); $('#ba').textContent = raw ? 'See ironed' : 'See original'; paint(); };
@@ -236,7 +244,7 @@ function edit(file, item, o = {}) {
     $('#sf').onclick = () => side === 'front' || turnTo('front'); $('#sb').onclick = () => S.back ? side === 'back' || turnTo('back') : $('#bk').click();
     $('#bk').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { S.back = make(f, { mode: S.front.st.mode }); S.back.isNew = true; dropBack = false; turnTo('back'); } };
     $('#nob').onclick = () => { S.back = null; dropBack = true; turnTo('front'); };
-    wire(body, 'cat', v => { meta.cat = v; $('#nm').placeholder = auto(); }); wire(body, 'warm', v => meta.warm = +v); wire(body, 'dress', v => meta.dress = +v);
+    wire(body, 'cat', v => { const was = loose(); meta.cat = v; $('#nm').placeholder = auto(); if (loose() !== was) { for (const s of [S.front, S.back]) if (s?.v) s.v++; go(); } }); wire(body, 'warm', v => meta.warm = +v); wire(body, 'dress', v => meta.dress = +v);
     const end = r => { gone = true; ed = null; clearTimeout(timer); close(); done(r); };
     $('#skip').onclick = () => end(o.count ? 'skip' : 'stop');
     $('#save').onclick = guard(async e => {

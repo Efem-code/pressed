@@ -16,7 +16,7 @@ function toneOf([L, a, b]) {
   else if (h > 30 && h < 90 && L < 45) name = 'brown';
   else {
     neutral = false;
-    name = h < 15 || h >= 345 ? (L > 65 ? 'pink' : 'burgundy') : h < 48 ? (L > 70 ? 'peach' : 'red') : h < 72 ? 'orange' : h < 105 ? (L < 60 ? 'olive' : 'yellow') : h < 170 ? 'green' : h < 225 ? 'teal' : h < 300 ? 'blue' : h < 325 ? 'purple' : 'pink';
+    name = h < 15 || h >= 345 ? (L > 65 ? 'pink' : 'burgundy') : h < 48 ? (L > 70 ? 'peach' : L > 52 && c < 62 ? 'coral' : 'red') : h < 72 ? 'orange' : h < 105 ? (L < 60 ? 'olive' : 'yellow') : h < 170 ? 'green' : h < 225 ? 'teal' : h < 300 ? 'blue' : h < 325 ? 'purple' : 'pink';
   }
   return { name, neutral, h, c, L };
 }

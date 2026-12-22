@@ -21,7 +21,7 @@ async function forgetPiece(id) {
 /* cards at the top of Today */
 function notices() {
   const due = Backup.due(), d = lastWorn();
-  return (d ? `<section class="note" id="askwash"><p>${d === today0() ? 'Done for the day?' : `You wore this on ${nice(d, { weekday: 'long' })}.`} Tap what needs washing.</p><div class="pickwash">${plans[d].ids.map(byId).filter(i => i && !i.wash).map(i => `<button type="button" data-id="${i.id}" aria-pressed="${['top', 'dress'].includes(i.cat)}" aria-label="${esc(i.name)}">${img(i)}</button>`).join('')}</div><button class="btn" id="washgo">Done</button></section>` : '')
+  return installNote() + (d ? `<section class="note" id="askwash"><p>${d === today0() ? 'Done for the day?' : `You wore this on ${nice(d, { weekday: 'long' })}.`} Tap what needs washing.</p><div class="pickwash">${plans[d].ids.map(byId).filter(i => i && !i.wash).map(i => `<button type="button" data-id="${i.id}" aria-pressed="${['top', 'dress'].includes(i.cat)}" aria-label="${esc(i.name)}">${img(i)}</button>`).join('')}</div><button class="btn" id="washgo">Done</button></section>` : '')
     + (due ? `<section class="note"><p>${esc(due)}</p><div class="row"><button class="btn" id="bknow">Save backup</button><button class="btn alt" id="bklater">Later</button></div></section>` : '');
 }
 function lastWorn() {
@@ -157,10 +157,19 @@ function openTrip(t) {
 }
 
 /* backup and settings */
-const saveBackup = async () => { toast('Packing your closet…'); await Backup.save(); toast('Backup saved in your Downloads folder'); };
+async function saveBackup() {
+  toast('Packing your closet…'); const f = await Backup.build();
+  if (!isIOS || !navigator.canShare?.({ files: [f] })) { download(f); Backup.done(); return toast('Backup saved in your Downloads folder'); }
+  /* iPhone: files leave a home screen app through the share sheet, which needs its own tap */
+  await new Promise(ok => {
+    open(`${head('Your backup is ready', 'Cancel')}<p>Tap the button, then pick Save to Files.</p><button class="btn wide" id="sf1" style="margin-top:14px">Save to Files</button>`);
+    $('#x').onclick = () => { close(); ok(); };
+    $('#sf1').onclick = guard(async () => { try { await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; throw e; } Backup.done(); close(); ok(); toast('Backup saved'); });
+  });
+}
 function more() {
   const b = pref.get('backup', null);
-  open(`${head('Backup and settings')}<div class="stack"><p>Your clothes are stored only in this browser. A backup is one zip file in your phone's Downloads folder, with every photo inside. ${b ? `Last saved ${new Date(b.at).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : '<b>You have not saved one yet.</b>'}</p><div class="row"><button class="btn" id="out">Save backup</button><button class="btn alt" id="in">Restore backup</button></div><p class="muted">To keep a copy in Google Drive, open the file in your Files app and share it to Drive.</p>
+  open(`${head('Backup and settings')}<div class="stack"><p>Your clothes are stored only in this browser. A backup is one zip file ${isIOS ? 'you save to the Files app' : "in your phone's Downloads folder"}, with every photo inside. ${b ? `Last saved ${new Date(b.at).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : '<b>You have not saved one yet.</b>'}</p><div class="row"><button class="btn" id="out">Save backup</button><button class="btn alt" id="in">Restore backup</button></div><p class="muted">To keep a copy in Google Drive, ${isIOS ? 'pick Google Drive instead of Files when you save.' : 'open the file in your Files app and share it to Drive.'}</p>
   ${pref.get('spot', null) ? '<h3>Weather</h3><p>Your approximate area is saved in this browser.</p><button class="btn alt" id="wxoff">Forget my location</button>' : ''}
   <h3>Share the app</h3><p>Friends who open the link get their own empty closet. They never see yours.</p><button class="btn alt" id="tell">Share the app</button></div><input type="file" id="bf" accept=".zip,.json,application/zip,application/json" hidden>`);
   $('#x').onclick = close; $('#out').onclick = guard(async () => { await saveBackup(); }); $('#in').onclick = () => $('#bf').click();

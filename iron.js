@@ -123,6 +123,7 @@ async function find() {
     const v = Math.min(NET - 1.001, Math.max(0, (y + .5) * NET / h - .5)), y0 = v | 0, fy = v - y0;
     for (let x = 0; x < w; x++) { const u = Math.min(NET - 1.001, Math.max(0, (x + .5) * NET / w - .5)), x0 = u | 0, fx = u - x0, j = y0 * NET + x0; p[y * w + x] = (((q[j] * (1 - fx) + q[j + 1] * fx) * (1 - fy) + (q[j + NET] * (1 - fx) + q[j + NET + 1] * fx) * fy) - lo) / k; }
   }
+  src.prob = p;
   /* what do sure-garment and sure-background look like near each pixel? */
   const F = new Float32Array(n), G = new Float32Array(n), far = blur(p, w, h, Math.max(w, h) / 160), R = Math.max(w, h) / 45;
   for (let i = 0; i < n; i++) { F[i] = p[i] > .9 && far[i] > .85 ? 1 : 0; G[i] = p[i] < .1 && far[i] < .15 ? 1 : 0; }
@@ -131,12 +132,86 @@ async function find() {
     const a = blur(F.map((v, i) => v * c[i]), w, h, R), b = blur(G.map((v, i) => v * c[i]), w, h, R), z = ch ? 1 : .5;
     for (let i = 0; i < n; i++) { if (wf[i] > 1e-3) df[i] += z * (c[i] - a[i] / wf[i]) ** 2; if (wg[i] > 1e-3) dg[i] += z * (c[i] - b[i] / wg[i]) ** 2; }
   });
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) { const sure = wf[i] > 1e-3 && wg[i] > 1e-3, c = sure ? dg[i] / (df[i] + dg[i] + 60) : p[i], mix = p[i] > .97 || p[i] < .03 ? 0 : .55; out[i] = p[i] * (1 - mix) + c * mix; }
+  /* wall in shadow: near the average of the sure background close by, allowing for shadow */
+  const R2 = R * 3, wg2 = blur(G, w, h, R2), mg = soft.map(c => blur(G.map((v, i) => v * c[i]), w, h, R2));
+  const q0 = i => { if (wg2[i] < 1e-4) return false; const l = mg[0][i] / wg2[i], drop = l - soft[0][i], z = (l + 16) / Math.max(20, soft[0][i] + 16) ; return drop > 6 && Math.hypot(soft[1][i] * z - mg[1][i] / wg2[i], soft[2][i] * z - mg[2][i] / wg2[i]) < (8 + .42 * Math.max(0, drop)) * (l + 16) / 82; };
+  const out = new Float32Array(n); src.pale = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { const sure = wf[i] > 1e-3 && wg[i] > 1e-3, c = sure ? dg[i] / (df[i] + dg[i] + 60) : p[i], mix = p[i] > .92 || p[i] < .03 ? 0 : .5; src.pale[i] = q0(i) ? 1 : 0; out[i] = p[i] * (1 - mix) + c * mix; }
   src.score = blur(out, w, h, 1);
 }
 
-function cut(tol, strokes, smart) {
+/* distance to the nearest pixel where test[i] is truthy (chamfer, good to a few percent) */
+function reach(test, w, h) {
+  const d = new Float32Array(w * h).fill(1e6), D = Math.SQRT2;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { if (test[i]) { d[i] = 0; continue; } let v = 1e6; if (x) v = Math.min(v, d[i - 1] + 1); if (y) { v = Math.min(v, d[i - w] + 1); if (x) v = Math.min(v, d[i - w - 1] + D); if (x < w - 1) v = Math.min(v, d[i - w + 1] + D); } d[i] = v; }
+  for (let y = h - 1, i = w * h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--, i--) { let v = d[i]; if (x < w - 1) v = Math.min(v, d[i + 1] + 1); if (y < h - 1) { v = Math.min(v, d[i + w] + 1); if (x < w - 1) v = Math.min(v, d[i + w + 1] + D); if (x) v = Math.min(v, d[i + w - 1] + D); } d[i] = v; }
+  return d;
+}
+const flip = m => { const o = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) o[i] = m[i] ? 0 : 1; return o; };
+function label(m, w, h) {
+  const n = w * h, id = new Int32Array(n), q = new Int32Array(n), list = [null];
+  for (let s = 0; s < n; s++) if (m[s] && !id[s]) {
+    const k = list.length; let a = 0, b = 0, sx = 0, sy = 0; q[b++] = s; id[s] = k;
+    const go = i => { if (m[i] && !id[i]) { id[i] = k; q[b++] = i; } };
+    while (a < b) { const i = q[a++], x = i % w; sx += x; sy += i / w | 0; if (x) go(i - 1); if (x < w - 1) go(i + 1); if (i >= w) go(i - w); if (i < n - w) go(i + w); }
+    list.push({ n: b, x: sx / b, y: sy / b });
+  }
+  return { id, list };
+}
+/* Take off what the garment hangs from: a hook or handle joined by something
+   thin, then the hanger itself, found by its colour just under the hook. */
+function unhook(m, low) {
+  /* the join can be a bare hook or a wider smudge of shadow: look for the thinnest that works */
+  for (const size of [9, 15, 22, 30]) { const o = unhookAt(m, low, size); if (o) return o; }
+  return m;
+}
+function unhookAt(m, low, size) {
+  const { w, h } = src, n = w * h, unit = Math.max(w, h) / 1000, R = size * unit, [LL, AA, BB] = src.soft;
+  const core = reach(flip(m), w, h), solid = new Uint8Array(n); for (let i = 0; i < n; i++) solid[i] = m[i] && core[i] > R ? 1 : 0;
+  const S = label(solid, w, h); if (S.list.length < 2) return null;
+  const main = S.list.reduce((b, v, k) => k && (!b || v.n > S.list[b].n) ? k : b, 0), big = S.list[main].n, only = new Uint8Array(n), blob = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (S.id[i]) (S.list[S.id[i]].n > big * .12 ? only : blob)[i] = 1;
+  const near = reach(only, w, h), body = new Uint8Array(n); let x0 = w, x1 = 0, y0 = h, y1 = 0;
+  for (let i = 0; i < n; i++) if (m[i] && near[i] <= R * 1.5) { body[i] = 1; const x = i % w, y = i / w | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  /* highest point in the middle of the garment */
+  let ax = -1, ay = h; const bw = x1 - x0, bh = y1 - y0;
+  for (let x = x0 + bw * .3 | 0; x < x0 + bw * .7; x++) for (let y = y0; y < ay; y++) if (body[y * w + x]) { ay = y; ax = x; break; }
+  /* loose bits: gone if they hold a lump such as a handle, or sit right above that point */
+  const loose = new Uint8Array(n); for (let i = 0; i < n; i++) loose[i] = m[i] && !body[i] ? 1 : 0;
+  const T = label(loose, w, h), lump = new Set(); for (let i = 0; i < n; i++) if (blob[i] && T.id[i]) lump.add(T.id[i]);
+  const out = Uint8Array.from(m); let above = 0;
+  const gone = T.list.map((v, k) => k && (v.y < ay && Math.abs(v.x - ax) < bw * .25 && v.n > 30 * unit * unit || lump.has(k) && v.y < ay) ? 1 : 0);
+  for (let i = 0; i < n; i++) if (gone[T.id[i]]) { out[i] = 0; if (T.list[T.id[i]].y < ay) above += 1; }
+  if (above < 120 * unit * unit) return null;
+  /* grow the hanger's colour from points under the hook; both halves may differ a little */
+  const mid = [median(LL.filter((v, i) => body[i])), median(AA.filter((v, i) => body[i])), median(BB.filter((v, i) => body[i]))], hue = (l, a, b) => { const z = 66 / Math.max(34, l + 16); return [a * z, b * z]; }, [ga, gb] = hue(...mid);
+  const seen = new Uint8Array(n), q = new Int32Array(n), tried = new Uint8Array(n), J = Math.round(6 * unit); let a = 0, b = 0, hx0 = w, hx1 = 0, hy1 = 0, area = 0, first = null;
+  for (let dy = 12; dy <= 90; dy += 8) for (let dx = -40; dx <= 40; dx += 10) {
+    const sx = Math.round(ax + dx * unit), sy = Math.round(ay + dy * unit), seed = sy * w + sx; if (sx < 6 || sx > w - 7 || sy > h - 7 || !out[seed] || tried[seed]) continue;
+    let c = [0, 0, 0]; for (let v = -4; v <= 4; v++) for (let u = -4; u <= 4; u++) { const i = seed + v * w + u; c[0] += LL[i] / 81; c[1] += AA[i] / 81; c[2] += BB[i] / 81; }
+    const [ca, cb] = hue(...c); if (Math.hypot(ca - ga, cb - gb) < 14 && Math.abs(c[0] - mid[0]) < 30 || first && Math.hypot(ca - first[0], cb - first[1]) > 18) continue;
+    let x0r = w, x1r = 0, y1r = 0, y0r = h; a = b = 0; const go = i => { if (out[i] && !tried[i]) { const [pa, pb] = hue(LL[i], AA[i], BB[i]); if ((pa - ca) ** 2 + (pb - cb) ** 2 + .1 * (LL[i] - c[0]) ** 2 < 120) { tried[i] = 1; q[b++] = i; } } }; go(seed);
+    while (a < b) { const i = q[a++], x = i % w, y = i / w | 0; if (x < x0r) x0r = x; if (x > x1r) x1r = x; if (y < y0r) y0r = y; if (y > y1r) y1r = y; if (x >= J) { go(i - 1); go(i - J); } if (x < w - J) { go(i + 1); go(i + J); } if (i >= w) go(i - w); if (i < n - w) go(i + w); }
+    /* a hanger is small and stays near the top; the fabric itself is not */
+    if (b < 500 * unit * unit || b > .09 * bw * bh || y1r > y0 + bh * .3 || y0r > ay + 60 * unit) continue;
+    first ||= [ca, cb]; area += b; for (let k = 0; k < b; k++) seen[q[k]] = 1; hx0 = Math.min(hx0, x0r); hx1 = Math.max(hx1, x1r); hy1 = Math.max(hy1, y1r);
+  }
+  if (area < 1200 * unit * unit || area > .12 * bw * bh || hx1 - hx0 < bw * .1) return out;
+  /* only what shows below the hanger can be wall; cloth beside it may be just as pale */
+  const low0 = new Int32Array(w).fill(h); for (let i = 0; i < n; i++) if (seen[i]) low0[i % w] = i / w - 4 * unit;
+  const wide = reach(seen, w, h); a = b = 0; for (let i = 0; i < n; i++) if (out[i] && wide[i] <= 5 * unit) { out[i] = 0; q[b++] = i; }
+  /* the wall seen between hanger and collar is open to the outside now */
+  const drain = (i, f) => { const x = i % w; if (out[i] && low[i] && (seen[f] || wide[f] <= 5 * unit || Math.abs(LL[i] - LL[f]) < 3.5) && x > hx0 && x < hx1 && i > low0[x] * w && i < (hy1 + bh * .06) * w) { out[i] = 0; q[b++] = i; } };
+  while (a < b) { const i = q[a++], x = i % w; if (x) drain(i - 1, i); if (x < w - 1) drain(i + 1, i); if (i >= w) drain(i - w, i); if (i < n - w) drain(i + w, i); }
+  /* sweep up slivers left in the gap */
+  const c2 = reach(flip(out), w, h), firm = new Uint8Array(n); for (let i = 0; i < n; i++) firm[i] = c2[i] > 13 * unit ? 1 : 0;
+  const nf = reach(firm, w, h); for (let y = Math.max(0, ay - 40 * unit | 0); y < hy1 + bh * .06; y++) for (let x = hx0; x <= hx1; x++) { const i = y * w + x; if (out[i] && nf[i] > 17 * unit) { const [pa, pb] = hue(LL[i], AA[i], BB[i]); if (low[i] || Math.hypot(pa - first[0], pb - first[1]) < 20 || Math.hypot(pa - ga, pb - gb) > 22 && LL[i] < 45) out[i] = 0; } }
+  return out;
+}
+/* close small bites in an edge, where pale cloth met a pale wall */
+function mend(m, w, h, r) { const a = reach(m, w, h), g = new Uint8Array(m.length); for (let i = 0; i < g.length; i++) g[i] = a[i] > r ? 1 : 0; const b = reach(g, w, h); for (let i = 0; i < g.length; i++) g[i] = m[i] || b[i] > r ? 1 : 0; return g; }
+
+function cut(tol, strokes, smart, hanger) {
   const { w, h, dist, shade, Ls, noise } = src, n = w * h, step = 2.5 * 2 ** ((tol - 50) / 25);
   const t = Math.min(20, Math.max(6, noise * 3 + 3)) * 2 ** ((tol - 50) / 25);
   const dist0 = smart ? new Uint8Array(n) : null, bg = new Uint8Array(n), q = new Int32Array(n); let a = 0, b = 0;
@@ -147,6 +222,10 @@ function cut(tol, strokes, smart) {
   for (let x = 0; x < w; x++) { add(x); add(n - 1 - x); }
   for (let y = 0; y < h; y++) { add(y * w); add(y * w + w - 1); }
   while (a < b) { const i = q[a++], x = i % w; if (x) add(i - 1, i); if (x < w - 1) add(i + 1, i); if (i >= w) add(i - w, i); if (i < n - w) add(i + w, i); }
+  let raw = flip(bg); const bg0 = new Uint8Array(n), was = raw;
+  if (hanger) { const low = new Uint8Array(n); for (let i = 0; i < n; i++) low[i] = smart ? src.pale[i] : dist[i] < t; raw = unhook(raw, low); for (let i = 0; i < n; i++) bg0[i] = was[i] && !raw[i] ? 1 : 0; }
+  if (smart) { const f = mend(raw, w, h, Math.max(w, h) / 45); for (let i = 0; i < n; i++) if (f[i] && src.prob[i] > .5 && !bg0[i]) raw[i] = 1; }
+  for (let i = 0; i < n; i++) bg[i] = raw[i] ? 0 : 1;
   /* keep the big pieces (two for a pair of shoes), drop lint */
   const lab = new Int32Array(n), size = [0], off = [0];
   for (let s = 0; s < n; s++) if (!bg[s] && !lab[s]) {
@@ -175,7 +254,9 @@ function cut(tol, strokes, smart) {
 /* Sort the fabric into its dyed colours. Shades of one dye merge; stripes and
    prints stay apart, because a printed edge is abrupt and a fold is gradual. */
 function dyes(m, Ls) {
-  const { w, h, A, B } = src, idx = [];
+  /* light scales colour along with brightness, so compare hue strength at equal light */
+  const { w, h, soft } = src, idx = [], A = new Float32Array(w * h), B = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) if (m[i]) { const z = 66 / Math.max(34, Ls[i] + 16); A[i] = soft[1][i] * z; B[i] = soft[2][i] * z; }
   for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) if (m[y * w + x]) idx.push(y * w + x);
   if (idx.length < 20) return null;
   const d2 = (i, c) => 0.36 * (Ls[i] - c[0]) ** 2 + (A[i] - c[1]) ** 2 + (B[i] - c[2]) ** 2;
@@ -212,42 +293,56 @@ function dyes(m, Ls) {
       }
     }
   }
+  /* a small patch with a soft edge is shade, not a dye of its own: hand it to the closest dye */
+  const all = G.reduce((t, x) => t + x.n, 0);
+  for (let i = G.length - 1; i >= 0 && G.length > 1; i--) if (G[i].n < all * .05) {
+    const p = G[i]; let s = 0, t = 0; for (const u of p.ks) for (let v = 0; v < K; v++) if (!p.ks.includes(v)) { const e = jump[Math.min(u, v)][Math.max(u, v)]; s += e[0]; t += e[1]; }
+    if (t && s / t > 14) continue;
+    const o = G.filter(x => x !== p).sort((x, y) => Math.hypot(x.c[1] - p.c[1], x.c[2] - p.c[2]) - Math.hypot(y.c[1] - p.c[1], y.c[2] - p.c[2]))[0]; o.ks.push(...p.ks); G.splice(i, 1);
+  }
   const to = new Uint8Array(K); G.forEach((x, k) => x.ks.forEach(o => { to[o] = k; }));
   for (let i = 0; i < w * h; i++) map[i] = to[map[i]];
-  return { map, G };
+  /* within one dye, does brightness follow colour (tie-dye, melange)? Then that part is dye, not shadow */
+  const fit = G.map(() => new Float64Array(6)); for (const i of idx) { const k = map[i], c = G[k].c, f = fit[k], a = A[i] - c[1], b = B[i] - c[2], l = Ls[i] - c[0]; f[0] += a * a; f[1] += a * b; f[2] += b * b; f[3] += a * l; f[4] += b * l; f[5]++; }
+  const slope = fit.map(f => { const z = 6 * f[5] + 1, p = f[0] + z, q = f[2] + z, d = p * q - f[1] * f[1]; return [(f[3] * q - f[4] * f[1]) / d, (f[4] * p - f[3] * f[1]) / d]; });
+  const dye = i => { const k = map[i], c = G[k].c; return c[0] + Math.max(-22, Math.min(22, slope[k][0] * (A[i] - c[1]) + slope[k][1] * (B[i] - c[2]))); };
+  for (const x of G) { const z = Math.max(34, x.c[0] + 16) / 66; x.real = [x.c[0], x.c[1] * z, x.c[2] * z]; }
+  /* name the colour by its well-lit part */
+  G.forEach((x, k) => { const l = Float32Array.from(idx.filter(i => map[i] === k), i => Ls[i]).sort(), v = l[l.length * .7 | 0]; if (v) { const z = Math.max(34, v + 16) / 66; x.real = [v, x.c[1] * z, x.c[2] * z]; } });
+  return { map, G, dye };
 }
 
-async function press({ tol = 50, iron = 90, straight = true, strokes = [], mode = 'auto' }) {
+async function press({ tol = 50, iron = 90, straight = true, strokes = [], mode = 'auto', hanger = true }) {
   const { w, h, L, A, B } = src, n = w * h, unit = Math.max(w, h) / 1000;
   let smart = mode === 'smart', note = '', m;
   if (mode === 'auto') smart = src.auto ??= busy();
   if (smart && !src.score) try { await find(); } catch (e) { smart = false; note = 'offline'; }
-  m = cut(tol, strokes, smart);
+  m = cut(tol, strokes, smart, hanger);
   const Ls = blur(L, w, h, 1), dy = dyes(m, Ls), out = new Uint8ClampedArray(n * 4);
   let S = null, hex = '#888888', lab = [55, 0, 0], second = null;
   if (dy) {
-    const top = dy.G.reduce((a, b) => b.n > a.n ? b : a); lab = top.c;
-    const nx = dy.G.filter(x => x !== top).sort((a, b) => b.n - a.n)[0]; if (nx && nx.n > top.n * 0.25) second = nx.c;
-    hex = '#' + toRgb(...top.c).map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+    const top = dy.G.reduce((a, b) => b.n > a.n ? b : a); lab = top.real;
+    const nx = dy.G.filter(x => x !== top).sort((a, b) => b.n - a.n)[0]; if (nx && nx.n > top.n * 0.25) second = nx.real;
+    hex = '#' + toRgb(...lab).map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
     if (iron > 0) {
       /* shading = how far each pixel sits from its own dye, trusted only away from print edges */
       const sh = new Float32Array(n), ok = new Float32Array(n), e = 3;
       for (let y = e; y < h - e; y++) for (let x = e; x < w - e; x++) {
         const i = y * w + x; if (!m[i]) continue;
-        const k = dy.map[i], v = Ls[i] - dy.G[k].c[0];
+        const k = dy.map[i], v = Ls[i] - dy.dye(i);
         const same = j => m[j] && dy.map[j] === k;
-        if (Math.abs(v) < 38 && same(i - e) && same(i + e) && same(i - e * w) && same(i + e * w)) { sh[i] = v; ok[i] = 1; }
+        if (Math.abs(v) < 52 && same(i - e) && same(i + e) && same(i - e * w) && same(i + e * w)) { sh[i] = v; ok[i] = 1; }
       }
       const r1 = 2 * unit, r2 = 9 * unit, a1 = blur(sh, w, h, r1), b1 = blur(ok, w, h, r1), a2 = blur(sh, w, h, r2), b2 = blur(ok, w, h, r2);
       S = a1;
-      for (let i = 0; i < n; i++) { const c = Math.min(1, b1[i] * 1.6), fine = b1[i] > 0.02 ? a1[i] / b1[i] : 0, wide = b2[i] > 0.01 ? a2[i] / b2[i] : 0; S[i] = c * fine + (1 - c) * wide; }
+      for (let i = 0; i < n; i++) { const c = Math.min(1, b1[i] * 1.6), fine = b1[i] > 0.02 ? a1[i] / b1[i] : 0, wide = b2[i] > 0.01 ? a2[i] / b2[i] : 0; S[i] = Math.min(12, c * fine + (1 - c) * wide); }
     }
   }
   const k = iron / 100, edge = blur(m, w, h, 1);
   let x0 = w, y0 = h, x1 = 0, y1 = 0, area = 0;
   for (let i = 0, p = 0; i < n; i++, p += 4) {
     const al = Math.max(0, Math.min(1, (edge[i] - 0.45) / 0.45)); if (!al) continue;
-    const c = toRgb(L[i] - (S ? S[i] * k : 0), A[i], B[i]);
+    const l = L[i] - (S ? S[i] * k : 0), z = Math.max(.75, Math.min(1.5, (l + 16) / (L[i] + 16))), c = toRgb(l, A[i] * z, B[i] * z);
     out[p] = c[0]; out[p + 1] = c[1]; out[p + 2] = c[2]; out[p + 3] = al * 255;
     const x = i % w, y = i / w | 0; area++;
     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;

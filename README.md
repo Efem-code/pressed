@@ -25,7 +25,7 @@ Clearing browser data erases the closet. Save backup puts one zip in your Downlo
 
 ## Taking good photos
 
-Lay the garment flat on a plain surface in a different colour from the fabric. Shoot from straight above in even light, with some space around the edges.
+Lay the garment flat on a plain surface in a different colour from the fabric. Shoot from straight above in even light, with some space around the edges. Clothes on a hanger work too: the hanger is taken out for you.
 
 ## Limits of the ironing
 
@@ -39,6 +39,6 @@ It is plain HTML, CSS and JavaScript with no build step.
 
 To put it online, turn on GitHub Pages for the `main` branch. After that, `./deploy.sh` publishes changes.
 
-The busy-background tool is U2-Netp (Apache 2.0) running on ONNX Runtime Web (MIT). Licences are in `vendor/`.
+The busy-background tool is U2-Netp (Apache 2.0) running on ONNX Runtime Web (MIT). HEIC photos are read with libheif (LGPL 3.0, unmodified, from the libheif-js package). Licences are in `vendor/`.
 
 Font: Familjen Grotesk, SIL Open Font License (`fonts/OFL.txt`).
