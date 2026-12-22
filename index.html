@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pressed</title>
+<meta name="claude:search" content="Pressed is a wardrobe app and outfit planner. Add photos of clothes, have them cut out from the background and digitally ironed, sort them on closet rails, get outfit suggestions by temperature and dress level, and plan a week. Pale blue with navy and brass.">
+<meta name="description" content="Your wardrobe, cut out, ironed and planned. Photos stay on your phone.">
+<meta name="theme-color" content="#dfe7f1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="view"></main>
+<nav class="tabs" aria-label="Sections">
+  <a href="#today" data-tab="today">Today</a>
+  <a href="#closet" data-tab="closet">Closet</a>
+  <a href="#week" data-tab="week">Week</a>
+  <button id="add" type="button">Add clothes</button>
+</nav>
+<input id="pick" type="file" accept="image/*" multiple hidden>
+<dialog id="sheet"><div id="sheet-body"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="db.js"></script>
+<script src="stylist.js"></script>
+<script src="studio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

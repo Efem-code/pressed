@@ -1,0 +1,13 @@
+{
+  "name": "Pressed",
+  "short_name": "Pressed",
+  "description": "Your wardrobe, cut out, ironed and planned. Photos stay on your phone.",
+  "start_url": "./", "scope": "./", "display": "standalone",
+  "background_color": "#dfe7f1", "theme_color": "#dfe7f1",
+  "categories": ["lifestyle"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
