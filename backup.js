@@ -29,7 +29,7 @@ const Backup = (() => {
   const everything = async () => ({ app: 'pressed', v: 2, items, plans: Object.values(plans), outfits: await DB.all('outfits'), rules: await DB.all('rules'), trips: await DB.all('trips') });
   async function save() {
     const files = [], photos = [], name = new Map(items.map(i => [i.id, i.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40) || 'piece']));
-    for (const p of await DB.all('photos')) { const n = `${name.get(p.id) || 'piece'} ${p.id}`, e = { id: p.id }; for (const [k, dir] of [['cut', 'Ironed'], ['orig', 'Originals'], ['ai', 'AI ironed']]) if (p[k]) { e[k] = `${dir}/${n}.${ext(p[k])}`; files.push([e[k], p[k]]); } photos.push(e); }
+    for (const p of await DB.all('photos')) { const n = `${name.get(p.id) || 'piece'} ${p.id}`, e = { id: p.id }; for (const [k, dir] of [['cut', 'Ironed'], ['orig', 'Originals']]) if (p[k]) { e[k] = `${dir}/${n}.${ext(p[k])}`; files.push([e[k], p[k]]); } photos.push(e); }
     files.unshift(['closet.json', new Blob([JSON.stringify({ ...await everything(), photos })])]);
     download(new File([await zip(files)], `Pressed backup ${iso(new Date())}.zip`, { type: 'application/zip' }));
     pref.set('backup', { at: Date.now(), edits: pref.get('edits', 0) });
@@ -38,7 +38,7 @@ const Backup = (() => {
     let j, read; const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
     if (head[0] === 80 && head[1] === 75) {
       const z = await unzip(file), c = z.get('closet.json'); if (!c) throw new Error('that file is not a Pressed backup'); j = JSON.parse(await (await c()).text());
-      read = async p => { const o = {}; for (const k of ['cut', 'orig', 'ai']) if (p[k] && z.has(p[k])) o[k] = await z.get(p[k])(TYPES[p[k].split('.').pop()] || 'image/jpeg'); return o; };
+      read = async p => { const o = {}; for (const k of ['cut', 'orig']) if (p[k] && z.has(p[k])) o[k] = await z.get(p[k])(TYPES[p[k].split('.').pop()] || 'image/jpeg'); return o; };
     } else { try { j = JSON.parse(await file.text()); } catch { } read = async p => ({ cut: unb64(p.cut), orig: unb64(p.orig) }); }
     if (j?.app !== 'pressed' || !Array.isArray(j.items)) throw new Error('that file is not a Pressed backup');
     const okId = x => typeof x === 'string' && /^[a-z0-9]+$/.test(x), ids = a => (Array.isArray(a) ? a : []).filter(okId), three = (v, d) => Math.min(3, Math.max(1, Math.round(+v) || d)), day = x => /^\d{4}-\d\d-\d\d$/.test(x);

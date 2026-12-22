@@ -160,27 +160,10 @@ const saveBackup = async () => { toast('Packing your closet…'); await Backup.s
 function more() {
   const b = pref.get('backup', null);
   open(`${head('Backup and settings')}<div class="stack"><p>Your clothes are stored only in this browser. A backup is one zip file in your phone's Downloads folder, with every photo inside. ${b ? `Last saved ${new Date(b.at).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : '<b>You have not saved one yet.</b>'}</p><div class="row"><button class="btn" id="out">Save backup</button><button class="btn alt" id="in">Restore backup</button></div><p class="muted">To keep a copy in Google Drive, open the file in your Files app and share it to Drive.</p>
-  <h3>AI ironing</h3><p>${AI.key() ? 'Your Google key is saved in this browser.' : 'Optional. Needs your own Google key, and Google charges you for each photo.'}</p><button class="btn alt" id="aik">${AI.key() ? 'Change or remove key' : 'Set up AI ironing'}</button>
   ${pref.get('spot', null) ? '<h3>Weather</h3><p>Your approximate area is saved in this browser.</p><button class="btn alt" id="wxoff">Forget my location</button>' : ''}
   <h3>Share the app</h3><p>Friends who open the link get their own empty closet. They never see yours.</p><button class="btn alt" id="tell">Share the app</button></div><input type="file" id="bf" accept=".zip,.json,application/zip,application/json" hidden>`);
-  $('#x').onclick = close; $('#out').onclick = guard(async () => { await saveBackup(); }); $('#in').onclick = () => $('#bf').click(); $('#aik').onclick = () => aiKey();
+  $('#x').onclick = close; $('#out').onclick = guard(async () => { await saveBackup(); }); $('#in').onclick = () => $('#bf').click();
   if ($('#wxoff')) $('#wxoff').onclick = () => { Weather.forget(); setLive(null); close(); toast('Location forgotten'); };
   $('#bf').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; toast('Restoring…'); const n = await Backup.restore(f); for (const u of Object.values(urls)) URL.revokeObjectURL(u); urls = {}; plans = {}; current = null; await loadAll(); close(); closet(); toast(`${n} ${n === 1 ? 'piece' : 'pieces'} restored`); });
   $('#tell').onclick = guard(async () => { const url = location.href.split('#')[0]; if (navigator.share) { try { await navigator.share({ title: 'Pressed', url }); } catch (e) { if (e.name !== 'AbortError') throw e; } } else { await navigator.clipboard.writeText(url); toast('Link copied'); } });
 }
-
-/* second dialog, so the editor underneath stays put */
-const sub = $('#sub'), subBody = $('#sub-body');
-const openSub = html => { subBody.innerHTML = html; if (!sub.open) sub.showModal(); };
-sub.addEventListener('close', () => (sheet.open ? sheet : document.body).append($('#toast')));
-function aiKey(then) {
-  openSub(`<div class="head"><h2>Set up AI ironing</h2><button class="link" id="sx">Cancel</button></div><div class="stack"><p>This uses Google's image model to redraw the garment without creases. It needs your own Google key with billing turned on. Google charges per photo, likely somewhere under 15 US cents. Check the current price before you start.</p>
-  <ol><li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and create a key.</li><li>Paste it below.</li></ol><label class="f"><span>Google key</span><input type="password" id="gk" autocomplete="off" spellcheck="false"></label><p class="muted">The key is stored unencrypted in this browser and sent only to Google. It is not part of your backups. Set a spending limit in your Google account.</p><div class="row"><button class="btn" id="gs">Save key</button>${AI.key() ? '<button class="btn bad" id="gr">Remove key</button>' : ''}</div></div>`);
-  $('#sx').onclick = () => sub.close();
-  $('#gs').onclick = () => { const v = $('#gk').value.trim(); if (v.length < 20 || /\s/.test(v)) return toast('That does not look like a Google key.'); AI.setKey(v); sub.addEventListener('close', () => { toast('Key saved'); then ? then() : sheet.open && !ed && more(); }, { once: true }); sub.close(); };
-  if ($('#gr')) $('#gr').onclick = () => { AI.setKey(''); sub.close(); toast('Key removed'); if (sheet.open && !ed) more(); };
-}
-const aiAsk = () => new Promise(ok => {
-  openSub(`<div class="head"><h2>Send this photo to Google?</h2></div><div class="stack"><p>Only the cut-out garment is sent, not the room behind it. Google charges your account for each try. AI can change small details such as logos or buttons, so compare the result with your photo.</p><div class="row"><button class="btn" id="yes">Send and iron</button><button class="btn alt" id="no">Cancel</button></div></div>`);
-  let v = false; $('#yes').onclick = () => { v = true; sub.close(); }; $('#no').onclick = () => sub.close(); sub.addEventListener('close', () => ok(v), { once: true });
-});

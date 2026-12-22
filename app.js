@@ -12,7 +12,7 @@ const byId = id => items.find(i => i.id === id), order = ['top', 'dress', 'botto
 const temp = () => live ? live.t : FEELS.find(f => f.id === feel).t;
 const img = i => `<img src="${urls[i.id] || ''}" alt="${esc(i.name)}">`;
 const inWash = ids => { const l = ids.map(byId).filter(i => i?.wash).map(i => i.name); return l.length ? `<span class="flag">In the laundry: ${esc(l.join(', '))}</span>` : ''; };
-let tt; const toast = m => { const t = $('#toast'); ($('#sub').open ? $('#sub') : sheet.open ? sheet : document.body).append(t); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 3200); };
+let tt; const toast = m => { const t = $('#toast'); (sheet.open ? sheet : document.body).append(t); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 3200); };
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e?.name === 'QuotaExceededError' ? 'Your phone is out of space. Free some up and try again.' : 'That did not work: ' + (e?.message || e)); } };
 const chips = (name, list, val) => `<div class="chips" data-group="${name}">${list.map(([v, l]) => `<button type="button" class="chip" data-v="${v}" aria-pressed="${String(v) === String(val)}">${l}</button>`).join('')}</div>`;
 function wire(root, name, fn) { $$(`[data-group=${name}] .chip`, root).forEach(b => b.onclick = () => { $$(`[data-group=${name}] .chip`, root).forEach(x => x.setAttribute('aria-pressed', x === b)); fn(b.dataset.v); }); }
@@ -23,6 +23,7 @@ sheet.addEventListener('cancel', e => { if (ed) { e.preventDefault(); $('#skip')
 sheet.addEventListener('close', () => document.body.append($('#toast')));
 
 async function boot() {
+  try { localStorage.removeItem('pressed-gemini'); } catch { } /* key from the removed AI ironing */
   await loadAll(); setLive(Weather.saved());
   navigator.storage?.persist?.().catch(() => { });
   addEventListener('hashchange', route); route();
@@ -129,7 +130,7 @@ function piece(id) {
   wireRules(id);
   $('#x').onclick = close;
   $('#wash').onclick = guard(async () => { i.wash = !i.wash; await DB.put('items', i); changed(); current = null; close(); closet(); toast(i.wash ? 'In the laundry. It will not be suggested.' : 'Clean and back in rotation'); });
-  $('#edit').onclick = guard(async () => { const p = await DB.get('photos', id); edit(p.orig, i, '', p.ai); });
+  $('#edit').onclick = guard(async () => { const p = await DB.get('photos', id); edit(p.orig, i); });
   let sure = false; $('#del').onclick = guard(async e => {
     if (!sure) { sure = true; e.target.textContent = 'Tap again to delete for good'; return; }
     await DB.dropItem(id); await forgetPiece(id); changed(); URL.revokeObjectURL(urls[id]); delete urls[id]; items = items.filter(x => x.id !== id); current = null;
@@ -142,15 +143,14 @@ let ed = null;
 const add = () => $('#pick').click();
 $('#add').onclick = add;
 $('#pick').onchange = guard(async e => { const q = [...e.target.files]; e.target.value = ''; for (let n = 0; n < q.length; n++) { const go = await edit(q[n], null, q.length > 1 ? `${n + 1} of ${q.length}` : ''); if (go === 'stop') break; } if (items.length) { current = null; location.hash === '#closet' ? closet() : location.hash = '#closet'; } });
-function edit(file, item, count = '', ai = null) {
+function edit(file, item, count = '') {
   return new Promise(done => {
-    const last = pref.get('last', { cat: 'top', warm: 2, dress: 1 }), st = { cat: item?.cat || last.cat, warm: item?.warm || last.warm, dress: item?.dress || last.dress, tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto', ai: false, ...structuredClone(item?.edit || {}) };
-    let src, out, cutc, tool = '', raw = false, busy = false, again = false, reload = false, gone = false, mine = null; ed = st; if (!ai) st.ai = false;
+    const last = pref.get('last', { cat: 'top', warm: 2, dress: 1 }), st = { cat: item?.cat || last.cat, warm: item?.warm || last.warm, dress: item?.dress || last.dress, tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto', ...structuredClone(item?.edit?.ai ? {} : item?.edit || {}) };
+    let src, out, cutc, tool = '', raw = false, busy = false, again = false, reload = false, gone = false; ed = st;
     open(`<div class="head"><h2>${item ? 'Edit' : 'New piece'} ${count ? `<span class="muted">${count}</span>` : ''}</h2><button class="link" id="skip">${item ? 'Cancel' : count ? 'Skip' : 'Cancel'}</button></div>
     <div class="stage" id="stage"><span class="busy">Ironing…</span></div><div id="warn" class="warn" hidden></div>
     <div class="tools"><button class="link" id="ba">See original</button><button class="link" id="turn">Turn</button><button class="link" id="er" aria-pressed="false">Erase</button><button class="link" id="ke" aria-pressed="false">Bring back</button><button class="link" id="un" hidden>Undo</button></div>
     <label class="f"><span>Iron</span><input type="range" id="iron" min="0" max="100" value="${st.iron}"></label>
-    <div class="tools"><button class="link" id="aib"></button></div>
     <fieldset><legend>Background</legend>${chips('mode', [['auto', 'Automatic'], ['plain', 'Plain'], ['smart', 'Busy']], st.mode)}</fieldset>
     <label class="f"><span>Background removal</span><input type="range" id="tol" min="0" max="100" value="${st.tol}"></label>
     <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="str" ${st.straight ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--lining)">Hang it straight</label>
@@ -178,7 +178,7 @@ function edit(file, item, count = '', ai = null) {
       const flag = Object.assign(document.createElement('span'), { className: 'busy', textContent: st.mode === 'smart' || !out ? 'Ironing…' : 'Working…' }); stage.append(flag);
       try {
         do {
-          again = false; const fresh = reload; reload = false; if (fresh) src = await Studio.open(st.ai ? ai : file, st.rot);
+          again = false; const fresh = reload; reload = false; if (fresh) src = await Studio.open(file, st.rot);
           const r = await Studio.run({ tol: st.tol, iron: st.iron, straight: st.straight, strokes: st.strokes, mode: st.mode }, fresh ? Studio.pixels(src) : null); if (gone) return;
           out = r; out.tone = toneOf(r.lab); out.also = r.second && toneOf(r.second).name; if (out.also === out.tone.name) out.also = ''; cutc = Studio.trim(r);
         } while (again);
@@ -189,13 +189,6 @@ function edit(file, item, count = '', ai = null) {
     let timer; const soon = () => { clearTimeout(timer); timer = setTimeout(go, 120); };
     $('#iron').oninput = e => { st.iron = +e.target.value; soon(); }; $('#tol').oninput = e => { st.tol = +e.target.value; soon(); };
     $('#str').onchange = e => { st.straight = e.target.checked; go(); };
-    const swapTo = (on, keep) => { if (on) { mine = { iron: st.iron, tol: st.tol, rot: st.rot, strokes: st.strokes, mode: st.mode }; Object.assign(st, { ai: true, iron: 0, tol: 50, rot: 0, strokes: [], mode: 'auto' }, keep); } else Object.assign(st, { iron: 90, tol: 50, rot: 0, strokes: [], mode: 'auto' }, mine, { ai: false }); $('#iron').value = st.iron; $('#tol').value = st.tol; $$('[data-group=mode] .chip', body).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.mode)); if (tool) setTool(''); label(); go(true); };
-    const label = () => { $('#aib').textContent = st.ai ? 'Go back to my photo' : ai ? 'Use the AI ironed version' : 'Still creased? Try AI ironing'; }; label();
-    const sendAI = guard(async () => {
-      if (!cutc || busy || !await aiAsk()) return; const b = $('#aib'); b.disabled = $('#save').disabled = true; b.textContent = 'Google is ironing. This can take a minute.';
-      try { const r = await AI.iron(cutc, [out.lab, out.second].filter(Boolean), CATS.find(c => c.id === st.cat).one.toLowerCase()); if (gone) return; ai = r; swapTo(true); } catch (e) { if (!gone) { $('#warn').hidden = false; $('#warn').textContent = e.message; } } finally { if (!gone) { b.disabled = false; $('#save').disabled = !cutc; label(); } }
-    });
-    $('#aib').onclick = () => st.ai ? swapTo(false) : ai ? swapTo(true) : AI.key() ? sendAI() : aiKey(sendAI);
     wire(body, 'mode', v => { st.mode = v; go(); });
     $('#turn').onclick = () => { st.rot = (st.rot + 1) % 4; st.strokes = []; go(true); };
     $('#ba').onclick = e => { raw = !raw; e.target.textContent = raw ? 'See ironed' : 'See original'; if (tool) setTool(''); paint(); };
@@ -211,8 +204,8 @@ function edit(file, item, count = '', ai = null) {
         clearTimeout(timer); go(); await new Promise(ok => { const t = () => busy ? setTimeout(t, 40) : ok(); t(); });
         const id = item?.id || uid(), cut = await Studio.blob(cutc, 'image/webp', .9);
         let orig = file; if (!item) { const c = await Studio.open(file, 0); orig = await Studio.blob(c, 'image/jpeg', .9); }
-        const it = { worn: [], wash: false, created: Date.now(), ...item, id, name: $('#nm').value.trim() || auto(), cat: st.cat, warm: st.warm, dress: st.dress, color: out.hex, tone: out.tone, edit: { tol: st.tol, iron: st.iron, straight: st.straight, rot: st.rot, strokes: st.strokes, mode: st.mode, ai: st.ai } };
-        await DB.saveItem(it, { id, orig, cut, ...(ai ? { ai } : {}) }); changed(); if (urls[id]) URL.revokeObjectURL(urls[id]); urls[id] = URL.createObjectURL(cut); items = items.filter(x => x.id !== id).concat(it);
+        const it = { worn: [], wash: false, created: Date.now(), ...item, id, name: $('#nm').value.trim() || auto(), cat: st.cat, warm: st.warm, dress: st.dress, color: out.hex, tone: out.tone, edit: { tol: st.tol, iron: st.iron, straight: st.straight, rot: st.rot, strokes: st.strokes, mode: st.mode } };
+        await DB.saveItem(it, { id, orig, cut }); changed(); if (urls[id]) URL.revokeObjectURL(urls[id]); urls[id] = URL.createObjectURL(cut); items = items.filter(x => x.id !== id).concat(it);
         pref.set('last', { cat: st.cat, warm: st.warm, dress: st.dress }); end('saved'); if (item) route();
       } finally { if (!gone) e.target.disabled = false; }
     });

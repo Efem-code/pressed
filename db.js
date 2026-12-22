@@ -1,6 +1,6 @@
 /* Pressed storage. Everything lives on the phone, in IndexedDB.
    items:  { id, name, cat, color, tone, warm 1-3, dress 1-3, wash, worn[date], edit, created }
-   photos: { id (same as item), orig: Blob, cut: Blob, ai?: Blob }
+   photos: { id (same as item), orig: Blob, cut: Blob }
    plans:  { date 'YYYY-MM-DD', ids[], worn, asked }
    outfits { id, name, ids[] }   rules { id, type never|always, a, b }
    trips   { id, name, note, want, days[{date, temp, rain, ids}], packed[], list[{t, done}] } */

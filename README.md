@@ -12,17 +12,15 @@ Your wardrobe on your phone: photograph your clothes, get them cut out and irone
 * **Week.** Plan seven days, or fill the empty ones in one tap, matched to each day's forecast.
 * **Trips.** Enter a place and dates to get outfits and a packing list.
 * **Laundry.** Flag pieces that need washing. The day after you wear something, Pressed asks what goes in the laundry.
-* **AI ironing (optional).** For deep creases. Uses your own Google Gemini key, and Google charges you per photo.
 
 ## Privacy and backups
 
-Photos are processed and stored in your browser on your device. There is no account and no server. Three things use the network, and only if you choose them:
+Photos are processed and stored in your browser on your device. There is no account and no server. Two things use the network, and only if you choose them:
 
 1. "Use my weather" sends your location, rounded to about 10 km, to open-meteo.com. Trips send the place name you type.
-2. AI ironing sends the cut-out garment to Google.
-3. The tool for busy backgrounds is downloaded from this site once. It then works offline.
+2. The tool for busy backgrounds is downloaded from this site once. It then works offline.
 
-Clearing browser data erases the closet. Save backup puts one zip in your Downloads folder with every photo and all your plans. Restore it from Closet, under Backup and settings. Your Google key is not in the backup.
+Clearing browser data erases the closet. Save backup puts one zip in your Downloads folder with every photo and all your plans. Restore it from Closet, under Backup and settings.
 
 ## Taking good photos
 
