@@ -8,7 +8,7 @@ Your wardrobe on your phone: photograph your clothes, get them cut out and irone
 * **Ironing.** Removes the background, straightens the garment, and evens out the light and shadow that creases cause. Prints and stripes are kept.
 * **Today.** Suggests outfits by colour, warmth, dress level and what you wore recently. Tap a piece to swap it.
 * **Week.** Plan seven days, or fill the empty ones in one tap.
-* **Laundry.** Pieces in the wash are left out of suggestions.
+* **Laundry.** Flag pieces that are in the laundry. They are left out of suggestions, and planned outfits warn you about them.
 
 ## Privacy
 

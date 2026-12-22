@@ -5,11 +5,12 @@ const view = $('#view'), sheet = $('#sheet'), body = $('#sheet-body');
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayAt = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d; };
 const pref = { get(k, v) { try { return JSON.parse(localStorage['pressed-' + k]) ?? v; } catch { return v; } }, set(k, v) { try { localStorage['pressed-' + k] = JSON.stringify(v); } catch { } } };
-let items = [], plans = {}, urls = {}, ideas = [], at = 0, current = null, filter = '';
+let items = [], plans = {}, urls = {}, ideas = [], at = 0, current = null, filter = '', washOnly = false;
 let want = pref.get('want', 1), feel = pref.get('feel', 'mild'), live = null;
 const byId = id => items.find(i => i.id === id), order = ['top', 'dress', 'bottom', 'layer', 'shoes', 'extra'];
 const temp = () => live ? live.t : FEELS.find(f => f.id === feel).t;
 const img = i => `<img src="${urls[i.id] || ''}" alt="${esc(i.name)}">`;
+const inWash = ids => { const l = ids.map(byId).filter(i => i?.wash).map(i => i.name); return l.length ? `<span class="flag">In the laundry: ${esc(l.join(', '))}</span>` : ''; };
 let tt; const toast = m => { const t = $('#toast'); (sheet.open ? sheet : document.body).append(t); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 3200); };
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e?.name === 'QuotaExceededError' ? 'Your phone is out of space. Free some up and try again.' : 'That did not work: ' + (e?.message || e)); } };
 const chips = (name, list, val) => `<div class="chips" data-group="${name}">${list.map(([v, l]) => `<button type="button" class="chip" data-v="${v}" aria-pressed="${String(v) === String(val)}">${l}</button>`).join('')}</div>`;
@@ -54,7 +55,7 @@ function fresh() {
 const lay = (ids, tap = true) => { const s = ids.map(byId).filter(Boolean).sort((a, b) => order.indexOf(a.cat) - order.indexOf(b.cat)); return `<div class="lay ${s.some(i => i.cat === 'layer') ? '' : 'nolayer'}">${s.map(i => `<button type="button" class="${i.cat}" data-id="${i.id}" ${tap ? '' : 'disabled'} aria-label="Swap ${esc(i.name)}">${img(i)}</button>`).join('')}</div>`; };
 function fit() {
   const d = iso(new Date()), p = plans[d], worn = p?.worn && String(p.ids) === String(current);
-  $('#fit').innerHTML = `${lay(current)}<p>${esc(Stylist.why(current.map(byId), temp()))} <span class="muted">Tap a piece to swap it.</span></p>
+  $('#fit').innerHTML = `${lay(current)}${inWash(current)}<p>${esc(Stylist.why(current.map(byId), temp()))} <span class="muted">Tap a piece to swap it.</span></p>
   <div class="row" style="margin-top:14px"><button class="btn" id="wear" ${worn ? 'disabled' : ''}>${worn ? 'Wearing this today' : 'Wear this today'}</button><button class="btn alt" id="next">Another idea</button></div>
   <div class="row"><button class="link" id="later">Plan for another day</button><button class="link" id="share" style="margin-left:auto">Share outfit</button></div>`;
   $$('.lay button').forEach(b => b.onclick = () => swap(b.dataset.id));
@@ -101,10 +102,13 @@ async function send(file) {
 /* closet */
 function closet() {
   if (!items.length) return today();
-  view.innerHTML = `<div class="head"><h1>Closet</h1><button class="link" id="more">Backup and share</button></div><input type="text" id="q" placeholder="Search by name or colour" aria-label="Search your closet" value="${esc(filter)}"><div id="rails"></div>`;
+  view.innerHTML = `<div class="head"><h1>Closet</h1><button class="link" id="more">Backup and share</button></div><input type="text" id="q" placeholder="Search by name or colour" aria-label="Search your closet" value="${esc(filter)}"><div id="basket"></div><div id="rails"></div>`;
   const draw = () => {
-    const q = filter.trim().toLowerCase(), hit = items.filter(i => !q || `${i.name} ${i.tone.name}`.toLowerCase().includes(q));
-    $('#rails').innerHTML = CATS.map(c => { const l = hit.filter(i => i.cat === c.id).sort((a, b) => a.wash - b.wash || b.created - a.created), flat = ['shoes', 'extra'].includes(c.id); return l.length ? `<section class="rail"><h2>${c.name} <span>${l.length}</span></h2><div class="bar"></div><div class="hang">${l.map(i => `<button class="peg ${flat ? 'flat' : ''} ${i.wash ? 'wash' : ''}" data-id="${i.id}">${flat ? '' : HANGER}${img(i)}<b>${esc(i.name)}</b>${i.wash ? '<small>In the wash</small>' : ''}</button>`).join('')}</div></section>` : ''; }).join('') || '<p style="margin-top:20px">Nothing matches that search.</p>';
+    const dirty = items.filter(i => i.wash);
+    $('#basket').innerHTML = dirty.length ? `<div class="head basket"><button class="chip" id="only" aria-pressed="${washOnly}">In the laundry: ${dirty.length}</button><button class="link" id="clean">Mark all clean</button></div>` : '';
+    if (dirty.length) { $('#only').onclick = () => { washOnly = !washOnly; draw(); }; $('#clean').onclick = guard(async () => { for (const i of dirty) { i.wash = false; await DB.put('items', i); } washOnly = false; current = null; draw(); toast('Everything is clean'); }); } else washOnly = false;
+    const q = filter.trim().toLowerCase(), hit = items.filter(i => (!washOnly || i.wash) && (!q || `${i.name} ${i.tone.name}`.toLowerCase().includes(q)));
+    $('#rails').innerHTML = CATS.map(c => { const l = hit.filter(i => i.cat === c.id).sort((a, b) => a.wash - b.wash || b.created - a.created), flat = ['shoes', 'extra'].includes(c.id); return l.length ? `<section class="rail"><h2>${c.name} <span>${l.length}</span></h2><div class="bar"></div><div class="hang">${l.map(i => `<button class="peg ${flat ? 'flat' : ''} ${i.wash ? 'wash' : ''}" data-id="${i.id}">${flat ? '' : HANGER}${img(i)}${i.wash ? '<span class="flag">Laundry</span>' : ''}<b>${esc(i.name)}</b></button>`).join('')}</div></section>` : ''; }).join('') || '<p style="margin-top:20px">Nothing matches that search.</p>';
     $$('.peg').forEach(b => b.onclick = () => piece(b.dataset.id));
   };
   $('#q').oninput = e => { filter = e.target.value; draw(); }; $('#more').onclick = more; draw();
@@ -112,9 +116,9 @@ function closet() {
 function piece(id) {
   const i = byId(id), n = i.worn?.length || 0;
   open(`<div class="head"><h2>${esc(i.name)}</h2><button class="link" id="x">Close</button></div><img class="big" src="${urls[id]}" alt=""><p>${n ? `Worn ${n} ${n === 1 ? 'time' : 'times'}, last on ${new Date(i.worn.at(-1) + 'T12:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : 'Not worn yet.'} <span class="muted">${WARM[i.warm - 1]}, ${DRESS[i.dress - 1].toLowerCase()}, ${i.tone.name}.</span></p>
-  <div class="row" style="margin-top:14px"><button class="btn" id="wash">${i.wash ? 'Mark as clean' : 'Put in the wash'}</button><button class="btn alt" id="edit">Edit</button></div><button class="btn bad" id="del">Delete</button>`);
+  <div class="row" style="margin-top:14px"><button class="btn" id="wash">${i.wash ? 'Mark as clean' : 'Put in the laundry'}</button><button class="btn alt" id="edit">Edit</button></div><button class="btn bad" id="del">Delete</button>`);
   $('#x').onclick = close;
-  $('#wash').onclick = guard(async () => { i.wash = !i.wash; await DB.put('items', i); current = null; close(); closet(); });
+  $('#wash').onclick = guard(async () => { i.wash = !i.wash; await DB.put('items', i); current = null; close(); closet(); toast(i.wash ? 'In the laundry. It will not be suggested.' : 'Clean and back in rotation'); });
   $('#edit').onclick = guard(async () => { const p = await DB.get('photos', id); edit(p.orig, i); });
   let sure = false; $('#del').onclick = guard(async e => {
     if (!sure) { sure = true; e.target.textContent = 'Tap again to delete for good'; return; }
@@ -142,7 +146,7 @@ function more() {
 
 /* week */
 function week() {
-  view.innerHTML = `<div class="head"><h1>Week</h1><button class="link" id="fill">Fill empty days</button></div>${[...Array(7)].map((_, n) => { const d = dayAt(n), k = iso(d), s = (plans[k]?.ids || []).map(byId).filter(Boolean); return `<button class="day ${n ? '' : 'now'}" data-d="${k}"><span><strong>${d.getDate()}</strong>${n ? d.toLocaleDateString(undefined, { weekday: 'short' }) : 'Today'}</span><span class="set">${s.length ? s.map(img).join('') : '<span class="muted">Nothing planned</span>'}</span></button>`; }).join('')}`;
+  view.innerHTML = `<div class="head"><h1>Week</h1><button class="link" id="fill">Fill empty days</button></div>${[...Array(7)].map((_, n) => { const d = dayAt(n), k = iso(d), s = (plans[k]?.ids || []).map(byId).filter(Boolean); return `<button class="day ${n ? '' : 'now'}" data-d="${k}"><span><strong>${d.getDate()}</strong>${n ? d.toLocaleDateString(undefined, { weekday: 'short' }) : 'Today'}</span><span class="set">${s.length ? s.map(i => i.wash ? `<span class="dirty">${img(i)}<span class="flag">Laundry</span></span>` : img(i)).join('') : '<span class="muted">Nothing planned</span>'}</span></button>`; }).join('')}`;
   $('#fill').onclick = guard(async () => {
     if (!ready()) return toast('Add a top and a bottom, or a dress, first.');
     let used = [], n0 = 0;
@@ -153,7 +157,7 @@ function week() {
   });
   $$('.day').forEach(b => b.onclick = () => {
     const k = b.dataset.d, p = plans[k], isToday = k === iso(new Date()); if (!p?.ids.some(byId)) { location.hash = '#today'; if (!isToday) toast('Find an outfit you like, then tap Plan for another day'); return; }
-    open(`<div class="head"><h2>${new Date(k + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h2><button class="link" id="x">Close</button></div>${lay(p.ids, false)}<button class="btn alt" id="clr">Clear this day</button>`);
+    open(`<div class="head"><h2>${new Date(k + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</h2><button class="link" id="x">Close</button></div>${lay(p.ids, false)}${inWash(p.ids)}<button class="btn alt" id="clr">Clear this day</button>`);
     $('#x').onclick = close; $('#clr').onclick = guard(async () => { if (p.worn) for (const i of items) if (i.worn?.includes(k)) { i.worn = i.worn.filter(x => x !== k); await DB.put('items', i); } delete plans[k]; await DB.del('plans', k); if (isToday) current = null; close(); week(); });
   });
 }
