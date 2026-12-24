@@ -26,7 +26,7 @@ const Backup = (() => {
     return out;
   }
   const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }, ext = b => Object.keys(TYPES).find(k => TYPES[k] === b.type) || 'jpg';
-  const everything = async () => ({ app: 'pressed', v: 3, items, suits, plans: Object.values(plans), outfits: await DB.all('outfits'), rules: await DB.all('rules'), trips: await DB.all('trips') });
+  const everything = async () => ({ app: 'pressed', v: 4, items, suits, votes, occs: pref.get('occs', []), plans: Object.values(plans), outfits: await DB.all('outfits'), rules: await DB.all('rules'), trips: await DB.all('trips') });
   async function build() {
     const files = [], photos = [], name = new Map(items.map(i => [i.id, i.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40) || 'piece']));
     for (const p of await DB.all('photos')) { const n = `${name.get(p.id) || 'piece'} ${p.id}`, e = { id: p.id }; for (const [k, dir] of [['cut', 'Ironed'], ['orig', 'Originals'], ['bcut', 'Ironed backs'], ['borig', 'Original backs']]) if (p[k]) { e[k] = `${dir}/${n}.${ext(p[k])}`; files.push([e[k], p[k]]); } photos.push(e); }
@@ -47,14 +47,16 @@ const Backup = (() => {
       const p = okId(i.id) && CATS.some(c => c.id === i.cat) && i.tone && j.photos?.find(p => p.id === i.id); if (!p) continue;
       const ph = await read(p); if (!ph.cut || !ph.orig) continue;
       if (!ph.bcut || !ph.borig) { delete ph.bcut; delete ph.borig; }
-      const t = i.tone, item = { ...i, name: String(i.name || 'Piece').slice(0, 60), brand: String(i.brand || '').slice(0, 60), back: ph.bcut ? i.back || {} : null, tone: { name: String(t.name).replace(/[^a-z]/gi, ''), neutral: !!t.neutral, h: +t.h || 0, c: +t.c || 0, L: +t.L || 0 }, warm: three(i.warm, 2), dress: three(i.dress, 1), wash: !!i.wash, worn: (Array.isArray(i.worn) ? i.worn : []).filter(day) };
+      const t = i.tone, item = { ...i, name: String(i.name || 'Piece').slice(0, 60), brand: String(i.brand || '').slice(0, 60), back: ph.bcut ? i.back || {} : null, tone: { name: String(t.name).replace(/[^a-z]/gi, ''), neutral: !!t.neutral, h: +t.h || 0, c: +t.c || 0, L: +t.L || 0 }, warm: three(i.warm, 2), dress: three(i.dress, 1), occ: ids(i.occ), wash: !!i.wash, worn: (Array.isArray(i.worn) ? i.worn : []).filter(day) };
       await DB.saveItem(item, { id: i.id, ...ph }); n++;
     }
+    const mine = pref.get('occs', []); for (const o of j.occs || []) if (okId(o.id) && !mine.some(x => x.id === o.id)) mine.push({ id: o.id, name: String(o.name || 'Occasion').slice(0, 24), level: three(o.level, 1) }); pref.set('occs', mine);
+    for (const v of j.votes || []) if (okId(v.id) && (v.v === 1 || v.v === -1)) await DB.put('votes', { id: v.id, ids: ids(v.ids), v: v.v, date: day(v.date) ? v.date : '' });
     for (const s of j.suits || []) if (okId(s.id) && okId(s.jacket) && okId(s.pants)) await DB.put('suits', { id: s.id, name: String(s.name || 'Suit').slice(0, 60), brand: String(s.brand || '').slice(0, 60), split: !!s.split, jacket: s.jacket, pants: s.pants, created: +s.created || 0 });
     for (const p of j.plans || []) if (day(p.date)) await DB.put('plans', { date: p.date, ids: ids(p.ids), worn: !!p.worn, asked: !!p.asked });
     for (const o of j.outfits || []) if (okId(o.id)) await DB.put('outfits', { id: o.id, name: String(o.name || 'Outfit').slice(0, 60), ids: ids(o.ids), created: +o.created || 0 });
     for (const r of j.rules || []) if (okId(r.id) && okId(r.a) && okId(r.b)) await DB.put('rules', { id: r.id, type: r.type === 'always' ? 'always' : 'never', a: r.a, b: r.b });
-    for (const t of j.trips || []) if (okId(t.id) && Array.isArray(t.days)) await DB.put('trips', { id: t.id, name: String(t.name || 'Trip').slice(0, 60), note: String(t.note || '').slice(0, 200), want: three(t.want, 1), days: t.days.filter(d => day(d.date)).map(d => ({ date: d.date, temp: +d.temp || 0, rain: +d.rain || 0, ids: ids(d.ids) })), packed: ids(t.packed), list: (Array.isArray(t.list) ? t.list : []).map(x => ({ t: String(x.t).slice(0, 80), done: !!x.done })) });
+    for (const t of j.trips || []) if (okId(t.id) && Array.isArray(t.days)) await DB.put('trips', { id: t.id, name: String(t.name || 'Trip').slice(0, 60), note: String(t.note || '').slice(0, 200), occ: okId(t.occ) ? t.occ : ['', 'everyday', 'work', 'formal'][three(t.want, 1)], days: t.days.filter(d => day(d.date)).map(d => ({ date: d.date, temp: +d.temp || 0, rain: +d.rain || 0, ids: ids(d.ids) })), packed: ids(t.packed), list: (Array.isArray(t.list) ? t.list : []).map(x => ({ t: String(x.t).slice(0, 80), done: !!x.done })) });
     return n;
   }
   function unb64(s) { const m = /^data:(image\/(?:png|jpeg|webp));base64,(.*)$/.exec(s); if (!m) throw new Error('that file is not a Pressed backup'); return new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] }); }

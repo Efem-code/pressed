@@ -37,7 +37,7 @@ function openSuit(s) {
   $('#x').onclick = close; wire(body, 'sv', v => $('#sbig').innerHTML = duo(s, !!v)); $$('[data-p]', body).forEach(b => b.onclick = () => piece(b.dataset.p)); $('#es').onclick = () => suitForm({ ...s });
   $('#use').onclick = () => {
     if (dirty) return toast('Part of this suit is in the laundry.');
-    const only = items.filter(i => i.cat === 'bottom' ? i.id === s.pants : i.cat === 'jacket' ? i.id === s.jacket : i.cat !== 'dress'), l = Stylist.suggest(only, { want: 3, temp: temp(), rules: [...rules, { type: 'always', a: s.jacket, b: s.pants }] });
+    const only = items.filter(i => i.cat === 'bottom' ? i.id === s.pants : i.cat === 'jacket' ? i.id === s.jacket : i.cat !== 'dress'), l = Stylist.suggest(only, { occ: 'formal', temp: temp(), taste: Taste.score, rules: [...rules, { type: 'always', a: s.jacket, b: s.pants }] });
     if (!l.length) return toast('Add a clean shirt or top to wear with it.'); ideas = l; at = 0; current = l[0]; close(); hold1 = true; location.hash === '#today' ? today() : location.hash = '#today';
   };
   $('#wash').onclick = guard(async () => { for (const i of p) { i.wash = !dirty; await DB.put('items', i); } changed(); current = null; close(); closet(); toast(dirty ? 'Clean and back in rotation' : 'The suit is in the laundry'); });

@@ -1,8 +1,12 @@
 /* Pressed studio: the main-thread half of the ironing board. */
 const Studio = (() => {
-  let w, seq = 0; const wait = new Map();
-  const worker = () => { if (!w) { w = new Worker('iron.js'); w.onmessage = e => { const p = wait.get(e.data.id); wait.delete(e.data.id); e.data.err ? p.no(new Error(e.data.err)) : p.ok(e.data.r); }; w.onerror = () => { for (const p of wait.values()) p.no(new Error('The photo tool stopped')); wait.clear(); w = null; }; } return w; };
-  const run = (opt, img) => new Promise((ok, no) => { const id = ++seq; wait.set(id, { ok, no }); worker().postMessage({ id, opt, img }, img ? [img.data.buffer] : []); });
+  /* a lane is one worker with one photo in hand; the editor and the queue each have their own */
+  function lane() {
+    let w, seq = 0; const wait = new Map();
+    const worker = () => { if (!w) { w = new Worker('iron.js'); w.onmessage = e => { const p = wait.get(e.data.id); wait.delete(e.data.id); e.data.err ? p.no(new Error(e.data.err)) : p.ok(e.data.r); }; w.onerror = () => { for (const p of wait.values()) p.no(new Error('The photo tool stopped')); wait.clear(); w = null; }; } return w; };
+    return { run: (opt, img) => new Promise((ok, no) => { const id = ++seq; wait.set(id, { ok, no }); worker().postMessage({ id, opt, img }, img ? [img.data.buffer] : []); }), stop: () => { w?.terminate(); w = null; } };
+  }
+  const { run } = lane();
   const canvas = (W, H) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(W)), height: Math.max(1, Math.round(H)) });
   const blob = (c, type, q) => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Could not save the photo')), type, q));
   async function native(file) {
@@ -41,5 +45,5 @@ const Studio = (() => {
     g.imageSmoothingQuality = 'high'; g.translate(pad - x0, pad - y0); g.rotate(a); g.drawImage(s, -cx, -cy);
     return c;
   }
-  return { open, pixels, run, trim, blob, canvas };
+  return { open, pixels, run, lane, trim, blob, canvas };
 })();

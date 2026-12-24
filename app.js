@@ -6,7 +6,7 @@ const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')
 const dayAt = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d; };
 const pref = { get(k, v) { try { return JSON.parse(localStorage['pressed-' + k]) ?? v; } catch { return v; } }, set(k, v) { try { localStorage['pressed-' + k] = JSON.stringify(v); } catch { } } };
 let items = [], suits = [], plans = {}, urls = {}, backs = {}, hold1 = false, ideas = [], at = 0, current = null, filter = '', washOnly = false, tab = 'pieces';
-let want = pref.get('want', 1), feel = pref.get('feel', 'mild'), live = null;
+let occ = pref.get('occ', ['', 'everyday', 'work', 'formal'][pref.get('want', 1)]), feel = pref.get('feel', 'mild'), live = null;
 const setLive = w => { live = w ? { t: w.now, rain: w.days[iso(new Date())]?.rain || 0 } : null; };
 const byId = id => items.find(i => i.id === id), order = ['top', 'dress', 'bottom', 'jacket', 'layer', 'hat', 'extra', 'shoes'];
 function setUrls(p) { for (const [m, b] of [[urls, p.cut], [backs, p.bcut]]) { if (m[p.id]) URL.revokeObjectURL(m[p.id]); if (b) m[p.id] = URL.createObjectURL(b); else delete m[p.id]; } }
@@ -17,6 +17,8 @@ let tt; const toast = m => { const t = $('#toast'); (sheet.open ? sheet : docume
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(e?.name === 'QuotaExceededError' ? 'Your phone is out of space. Free some up and try again.' : 'That did not work: ' + (e?.message || e)); } };
 const chips = (name, list, val) => `<div class="chips" data-group="${name}">${list.map(([v, l]) => `<button type="button" class="chip" data-v="${v}" aria-pressed="${String(v) === String(val)}">${l}</button>`).join('')}</div>`;
 function wire(root, name, fn) { $$(`[data-group=${name}] .chip`, root).forEach(b => b.onclick = () => { $$(`[data-group=${name}] .chip`, root).forEach(x => x.setAttribute('aria-pressed', x === b)); fn(b.dataset.v); }); }
+const multi = (name, list, on) => `<div class="chips wrap" data-group="${name}">${list.map(([v, l]) => `<button type="button" class="chip" data-v="${v}" aria-pressed="${on.has(v)}">${l}</button>`).join('')}</div>`;
+function wireMulti(root, name, on, fn) { $$(`[data-group=${name}] .chip`, root).forEach(b => b.onclick = () => { const v = b.dataset.v; on.has(v) ? on.delete(v) : on.add(v); b.setAttribute('aria-pressed', on.has(v)); fn?.(); }); }
 const open = html => { body.innerHTML = html; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; };
 const close = () => sheet.open && sheet.close();
 sheet.addEventListener('click', e => { if (e.target === sheet && !ed) close(); });
@@ -27,7 +29,7 @@ async function boot() {
   try { localStorage.removeItem('pressed-gemini'); } catch { } /* key from the removed AI ironing */
   await loadAll(); setLive(Weather.saved());
   navigator.storage?.persist?.().catch(() => { });
-  addEventListener('hashchange', route); route();
+  addEventListener('hashchange', route); route(); Queue.load().catch(e => console.error(e));
   /* a newer forecast, if you allowed one before; the screen changes only when the number does */
   Weather.refresh().then(w => { if (w && live && !ed && !sheet.open) { const t = live.t; setLive(w); if (live.t !== t && $('#fit') && !plans[iso(new Date())]) { current = null; today(); } else if ($('.day')) week(); } }).catch(() => { });
 }
@@ -56,10 +58,10 @@ function today() {
   if (!items.length) { view.innerHTML = welcome(); $('[data-add]').onclick = add; return; }
   const d = iso(new Date()), plan = plans[d];
   view.innerHTML = `<div class="head"><h1>${new Date().toLocaleDateString(undefined, { weekday: 'long' })}</h1><button class="link" id="wx">${live ? `${live.t}°C now` : 'Use my weather'}</button></div><div id="notes">${notices()}</div>
-  ${chips('feel', FEELS.map(f => [f.id, f.name]), live ? '' : feel)}${chips('want', DRESS.map((n, i) => [i + 1, n]), want)}<div id="fit"></div>`;
+  ${chips('feel', FEELS.map(f => [f.id, f.name]), live ? '' : feel)}${chips('occ', occs().map(o => [o.id, esc(o.name)]), occ)}<div id="fit"></div>`;
   const redo = () => today(); wireNotices(redo);
   wire(view, 'feel', v => { feel = v; live = null; pref.set('feel', v); $('#wx').textContent = 'Use my weather'; fresh(); });
-  wire(view, 'want', v => { want = +v; pref.set('want', want); fresh(); });
+  wire(view, 'occ', v => { occ = v; pref.set('occ', occ); fresh(); });
   $('#wx').onclick = guard(weather);
   if (hold1) { hold1 = false; return fit(); }
   if (plan && plan.ids.some(byId)) { current = plan.ids.filter(byId); fit(); } else if (current?.length && current.every(byId)) fit(); else fresh();
@@ -67,9 +69,11 @@ function today() {
 function fresh() {
   if (!ready()) { $('#fit').innerHTML = `<div class="empty"><p>${items.some(i => i.wash) ? 'Not enough clean clothes for an outfit. Mark something as clean in your closet, or add more.' : 'Add at least one top and one bottom, or a dress, and outfits will show up here.'}</p><button class="btn" data-add>Add clothes</button></div>`; $('[data-add]').onclick = add; return; }
   ideas = suggest(); at = 0; current = ideas[0];
+  if (!current && occOf(occ).strict && !bare(occ)) { $('#fit').innerHTML = `<div class="empty"><p>No outfit is marked for ${esc(occOf(occ).name)} yet, or it is all in the laundry. Pick the tops, bottoms and shoes you wear for it.</p><button class="btn" id="tag">Choose clothes</button></div>`; $('#tag').onclick = () => tagFor(occ); return; }
   if (!current) { $('#fit').innerHTML = '<div class="empty"><p>Your pairing rules leave no outfit from what is clean. Remove a rule from a piece in your closet, or add more clothes.</p></div>'; return; }
   fit();
 }
+const THUMB = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h4v11H3zM7 11l4-8c2 0 3 1 3 3l-1 4h6c1.500 0 2.300 1.200 2 2.500l-1.500 6.500c-.3 1.200-1.200 2-2.500 2H7"/></svg>';
 /* where each piece lies on the board: left, top, width, height */
 function places(set) {
   const has = c => set.some(i => i.cat === c), L = has('layer') || has('jacket'), both = has('layer') && has('jacket');
@@ -78,10 +82,13 @@ function places(set) {
 const lay = (ids, tap = true) => { const s = ids.map(byId).filter(Boolean).sort((a, b) => order.indexOf(a.cat) - order.indexOf(b.cat)), P = places(s); return `<div class="lay">${s.map(i => { const [x, y, w, h] = P[i.cat].map(v => v * 100 + '%'); return `<button type="button" class="${i.cat}" style="left:${x};top:${y};width:${w};height:${h}" data-id="${i.id}" ${tap ? '' : 'disabled'} aria-label="Swap ${esc(i.name)}">${img(i)}</button>`; }).join('')}</div>`; };
 function fit() {
   const d = iso(new Date()), p = plans[d], worn = p?.worn && String(p.ids) === String(current);
-  $('#fit').innerHTML = `${lay(current)}${inWash(current)}<p>${esc(Stylist.why(current.map(byId), temp(), live?.rain || 0))} <span class="muted">Tap a piece to swap it.</span></p>
+  const mine = Taste.of(current)?.v || 0;
+  $('#fit').innerHTML = `${lay(current)}${inWash(current)}<div class="votes"><button type="button" id="up" aria-pressed="${mine > 0}">${THUMB}Like</button><button type="button" id="down" aria-pressed="${mine < 0}">${THUMB}Not for me</button></div><p>${esc(Stylist.why(current.map(byId), temp(), live?.rain || 0))} <span class="muted">Tap a piece to swap it.</span></p>
   <div class="row" style="margin-top:14px"><button class="btn" id="wear" ${worn ? 'disabled' : ''}>${worn ? 'Worn today' : 'Wear today'}</button><button class="btn alt" id="next">Another idea</button></div>
   <div class="tools"><button class="link" id="plus">Add a piece</button><button class="link" id="fav">Save outfit</button><button class="link" id="later">Plan for another day</button><button class="link" id="share">Share</button></div>`;
   $$('.lay button').forEach(b => b.onclick = () => swap(b.dataset.id));
+  $('#up').onclick = guard(async () => { const on = await Taste.vote(current, 1); fit(); toast(on ? 'Noted. You will see more like this.' : 'Like removed'); });
+  $('#down').onclick = guard(async () => { const on = await Taste.vote(current, -1); if (!on) { fit(); return toast('Vote removed'); } const old = String(current); fresh(); if (String(current) === old && ideas.length > 1) { current = ideas[++at]; fit(); } toast('Noted. You will see less like this.'); });
   $('#next').onclick = () => { if (!ideas.length || at + 1 >= ideas.length) return ideas.length === 1 ? toast('That is the only outfit these clothes make. Add more for variety.') : fresh(); current = ideas[++at]; fit(); };
   $('#wear').onclick = guard(async () => { await wear(d, current); toast('Marked as worn today'); fit(); });
   $('#plus').onclick = addPiece; $('#later').onclick = pickDay; $('#fav').onclick = () => saveOutfit(current); $('#share').onclick = guard(() => share(current));
@@ -89,7 +96,7 @@ function fit() {
 async function wear(d, ids) {
   const was = plans[d]?.worn ? plans[d].ids : [];
   for (const i of items) { const on = ids.includes(i.id), had = was.includes(i.id); if (on === had) continue; const s = new Set(i.worn || []); on ? s.add(d) : s.delete(d); i.worn = [...s].sort(); await DB.put('items', i); }
-  plans[d] = { date: d, ids: [...ids], worn: true }; await DB.put('plans', plans[d]); changed();
+  plans[d] = { date: d, ids: [...ids], worn: true }; await DB.put('plans', plans[d]); Taste.forget(); changed();
 }
 function swap(id) {
   const cat = byId(id).cat, list = items.filter(i => i.cat === cat && !i.wash), opt = !['top', 'bottom', 'dress'].includes(cat);
@@ -138,7 +145,7 @@ function closet() {
 }
 function piece(id) {
   const i = byId(id), n = i.worn?.length || 0, s = suitOf(id);
-  open(`<div class="head"><h2>${esc(i.name)}</h2><button class="link" id="x">Close</button></div>${i.brand ? `<p class="muted">${esc(i.brand)}</p>` : ''}${backs[id] ? chips('sd', [['', 'Front'], ['b', 'Back']], '') : ''}<img class="big" id="big" src="${urls[id]}" alt="${esc(i.name)}">${backs[id] ? '' : '<button class="link" id="ab">Add back photo</button>'}${s ? `<button class="link" id="ts">Part of ${esc(s.name)}</button>` : ''}<p>${n ? `Worn ${n} ${n === 1 ? 'time' : 'times'}, last on ${new Date(i.worn.at(-1) + 'T12:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : 'Not worn yet.'} <span class="muted">${WARM[i.warm - 1]}, ${DRESS[i.dress - 1].toLowerCase()}, ${i.tone.name}.</span></p>
+  open(`<div class="head"><h2>${esc(i.name)}</h2><button class="link" id="x">Close</button></div>${i.brand ? `<p class="muted">${esc(i.brand)}</p>` : ''}${backs[id] ? chips('sd', [['', 'Front'], ['b', 'Back']], '') : ''}<img class="big" id="big" src="${urls[id]}" alt="${esc(i.name)}">${backs[id] ? '' : '<button class="link" id="ab">Add back photo</button>'}${s ? `<button class="link" id="ts">Part of ${esc(s.name)}</button>` : ''}<p>${n ? `Worn ${n} ${n === 1 ? 'time' : 'times'}, last on ${new Date(i.worn.at(-1) + 'T12:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.` : 'Not worn yet.'} <span class="muted">${WARM[i.warm - 1]}, ${i.tone.name}. Good for ${esc(listed(goodFor(i).map(o => occs().find(x => x.id === o)?.name.toLowerCase()).filter(Boolean)) || 'everyday')}.</span></p>
   <div class="row" style="margin-top:14px"><button class="btn" id="wash">${i.wash ? 'Mark as clean' : 'To laundry'}</button><button class="btn alt" id="edit">Edit</button></div>${rulesHtml(id)}<button class="btn bad" id="del">Delete</button>`);
   wireRules(id);
   $('#x').onclick = close;
@@ -159,40 +166,42 @@ const goCloset = () => { current = null; location.hash === '#closet' ? closet() 
 const brands = () => [...new Set([...items, ...suits].map(i => i.brand).filter(Boolean))].sort();
 const brandField = v => `<label class="f"><span>Brand</span><input type="text" id="br" maxlength="60" list="brands" autocomplete="off" value="${esc(v || '')}"></label><datalist id="brands">${brands().map(b => `<option value="${esc(b)}">`).join('')}</datalist>`;
 function add() {
-  open(`${head('What are you adding?')}<div class="stack"><button class="btn wide" id="one">Clothes, shoes or hats</button><p class="muted">Pick one photo or several. Each photo becomes its own piece, and you can add a back photo to any of them.</p><button class="btn alt wide" id="two">A full suit</button><p class="muted">Jacket and pants, kept together as a set.</p></div>`);
+  open(`${head('What are you adding?')}<div class="stack"><button class="btn wide" id="one">Clothes, shoes or hats</button><p class="muted">Pick one photo, or your whole wardrobe at once. Several photos iron in the background, then you check them together.</p><button class="btn alt wide" id="two">A full suit</button><p class="muted">Jacket and pants, kept together as a set.</p></div>`);
   $('#x').onclick = close; $('#one').onclick = () => { close(); $('#pick').click(); }; $('#two').onclick = () => suitForm();
 }
 $('#add').onclick = add;
-$('#pick').onchange = guard(async e => { const q = [...e.target.files]; e.target.value = ''; for (let n = 0; n < q.length; n++) { const go = await edit(q[n], null, { count: q.length > 1 ? `${n + 1} of ${q.length}` : '' }); if (go === 'stop') break; } if (items.length) goCloset(); });
+$('#pick').onchange = guard(async e => { const q = [...e.target.files]; e.target.value = ''; if (q.length > 1) return Queue.add(q); if (q.length && await edit(q[0], null) !== 'stop') goCloset(); });
 
 /* One editor for both sides of a piece. o: count, cat (fixed), heading, side, back (stored back photo).
+   preset (guesses from the queue).
    Resolves with the piece's id, or 'skip' or 'stop'. */
 function edit(file, item, o = {}) {
   return new Promise(done => {
     const plain = { tol: 50, iron: 90, straight: true, rot: 0, strokes: [], mode: 'auto', hanger: true }, keep = s => ({ tol: s.tol, iron: s.iron, straight: s.straight, rot: s.rot, strokes: s.strokes, mode: s.mode, hanger: s.hanger, turned: s.turned });
-    const last = o.cat ? { cat: o.cat, warm: 2, dress: 3 } : pref.get('last', { cat: 'top', warm: 2, dress: 1 }), meta = { cat: o.cat || item?.cat || last.cat, warm: item?.warm || last.warm, dress: item?.dress || last.dress };
+    const base = item || o.preset, meta = { cat: o.cat || base?.cat || 'top', warm: base?.warm || 2, occ: new Set(base ? goodFor(base) : o.cat ? ['work', 'out', 'formal'] : pref.get('lastocc', ['everyday'])) };
+    /* guess what it is, until you say */
+    let guess = !base && !o.cat, warmSet = !!base;
     /* v counts changes, d is the change last ironed: a side is finished when they match */
     /* free: the app may turn this photo upright, because nobody has turned or painted it yet */
     const make = (f, set) => { const st = { ...plain, ...structuredClone(set?.ai ? {} : set || {}) }; return { file: f, st, src: null, out: null, cutc: null, v: 0, d: 0, free: !st.turned && !st.rot && !st.strokes.length, spun: 0 }; };
-    const S = { front: make(file, item?.edit), back: o.back ? make(o.back, item?.back) : null };
+    const S = { front: make(file, base?.edit), back: o.back ? make(o.back, item?.back) : null };
     let side = 'front', me = S.front, tool = '', raw = false, busy = false, again = false, gone = false, loaded = null, dropBack = false; ed = meta;
     open(`<div class="head"><h2>${o.heading || (item ? 'Edit' : 'New piece')} ${o.count ? `<span class="muted">${o.count}</span>` : ''}</h2><button class="link" id="skip">${o.count ? 'Skip' : 'Cancel'}</button></div>
     <div class="chips" id="sides"><button type="button" class="chip" id="sf">Front</button><button type="button" class="chip" id="sb"></button></div>
     <div class="stage" id="stage"><span class="busy">Ironing…</span></div><div id="warn" class="warn" hidden></div>
     <div class="tools"><button class="link" id="ba">See original</button><button class="link" id="turn">Turn</button><button class="link" id="er" aria-pressed="false">Erase</button><button class="link" id="ke" aria-pressed="false">Bring back</button><button class="link" id="un" hidden>Undo</button><button class="link" id="nob" hidden>Remove back photo</button></div>
-    <label class="f"><span>Title</span><input type="text" id="nm" maxlength="60" value="${esc(item?.name || '')}"></label>${brandField(item?.brand)}
-    ${o.cat ? '' : `<fieldset><legend>What is it?</legend>${chips('cat', CATS.map(c => [c.id, c.one]), meta.cat)}</fieldset>`}
+    <label class="f"><span>Title</span><input type="text" id="nm" maxlength="60" value="${esc(base?.name || '')}"></label>${brandField(item?.brand)}
+    ${o.cat ? '' : `<fieldset><legend>What is it?</legend>${chips('cat', CATS.map(c => [c.id, c.one]), meta.cat)}<p class="hint" id="hint" hidden>Not sure about this one. Is it right?</p></fieldset>`}
     <fieldset><legend>How warm?</legend>${chips('warm', WARM.map((n, i) => [i + 1, n]), meta.warm)}</fieldset>
-    <fieldset><legend>Dress level</legend>${chips('dress', DRESS.map((n, i) => [i + 1, n]), meta.dress)}</fieldset>
+    <fieldset><legend>Good for</legend>${multi('gf', occs().map(x => [x.id, esc(x.name)]), meta.occ)}</fieldset>
     <details><summary>Adjust the photo</summary><label class="f"><span>Iron</span><input type="range" id="iron" min="0" max="100"></label>
     <fieldset><legend>Background</legend>${chips('mode', [['auto', 'Automatic'], ['plain', 'Plain'], ['smart', 'Busy']], '')}</fieldset>
     <label class="f"><span>Background removal</span><input type="range" id="tol" min="0" max="100"></label>
     <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="str" style="width:22px;height:22px;accent-color:var(--lining)">Hang it straight</label>
     <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="hgr" style="width:22px;height:22px;accent-color:var(--lining)">Take out the hanger</label></details>
     <div class="row" style="margin-top:16px"><button class="btn" id="save" disabled>${item ? 'Save changes' : 'Hang it up'}</button></div><input type="file" id="bk" accept="image/*" hidden>`);
-    const stage = $('#stage'), show = el => stage.replaceChildren(el), KIND = { top: 'top', bottom: 'bottoms', dress: 'dress', jacket: 'blazer', layer: 'layer', shoes: 'shoes', hat: 'hat', extra: 'accessory' };
-    const cap = s => s[0].toUpperCase() + s.slice(1);
-    const auto = () => { const f = S.front.out; return f ? `${cap(f.tone.name)}${f.also ? ' and ' + f.also : ''} ${o.part || KIND[meta.cat]}` : item?.name || ''; };
+    const stage = $('#stage'), show = el => stage.replaceChildren(el);
+    const auto = () => { const f = S.front.out; return f ? titleOf(f.tone, f.also, meta.cat, o.part) : item?.name || ''; };
     /* put this side's settings into the controls */
     const sync = () => {
       const st = me.st; $('#iron').value = st.iron; $('#tol').value = st.tol; $('#str').checked = st.straight; $('#hgr').checked = st.hanger; $$('[data-group=mode] .chip', body).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.mode));
@@ -227,7 +236,9 @@ function edit(file, item, o = {}) {
           if (m.free && !loose()) {
             /* first look, hanger and all: it is a good clue to which end is the top */
             m.free = false; const q = await Studio.run({ ...keep(m.st), iron: 0, hanger: false }, px); px = null; if (gone) return;
-            const k = await Upright.turns(q).catch(() => 0); if (gone) return;
+            const look = await Upright.read(q).catch(() => ({ turn: 0 })); if (gone) return;
+            if (guess && look.cat) { guess = false; press('cat', meta.cat = look.cat); $('#hint').hidden = look.sure; if (!warmSet) press('warm', meta.warm = WARMTH[meta.cat]); }
+            const k = loose() ? 0 : look.turn;
             if (k && !m.st.turned && m.v === v) { m.st.rot = (m.st.rot + k) % 4; m.spun = k; m.v++; again = true; toast('Turned upright. If that is wrong, tap Turn.'); continue; }
           }
           const r = await Studio.run({ ...keep(m.st), hanger: m.st.hanger && !loose() }, px); if (gone) return;
@@ -236,8 +247,8 @@ function edit(file, item, o = {}) {
         judge();
       } catch (e) { loaded = null; if (!gone) { console.error(e); $('#warn').hidden = false; $('#warn').textContent = /heic: offline/.test(e.message) ? 'Your phone saved this as HEIC. The tool that opens it needs a connection the first time. Connect and add the photo again.' : 'This photo could not be opened. Take a new one, or pick a JPEG.'; } } finally { busy = false; flag.remove(); }
     };
-    /* straps, laces and brims look like hooks, so leave these alone */
-    const loose = () => ['shoes', 'hat', 'extra'].includes(meta.cat);
+    const press = (g, v) => $$(`[data-group=${g}] .chip`, body).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(v)));
+    const loose = () => LOOSE.includes(meta.cat);
     const idle = () => new Promise(ok => { const t = () => busy ? setTimeout(t, 40) : ok(); t(); });
     let timer; const touch = () => { me.v++; clearTimeout(timer); go(); }, soon = () => { me.v++; clearTimeout(timer); timer = setTimeout(go, 120); };
     $('#iron').oninput = e => { me.st.iron = +e.target.value; soon(); }; $('#tol').oninput = e => { me.st.tol = +e.target.value; soon(); };
@@ -252,7 +263,7 @@ function edit(file, item, o = {}) {
     $('#sf').onclick = () => side === 'front' || turnTo('front'); $('#sb').onclick = () => S.back ? side === 'back' || turnTo('back') : $('#bk').click();
     $('#bk').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) { S.back = make(f, { mode: S.front.st.mode }); S.back.isNew = true; dropBack = false; turnTo('back'); } };
     $('#nob').onclick = () => { S.back = null; dropBack = true; turnTo('front'); };
-    wire(body, 'cat', v => { const was = loose(); meta.cat = v; $('#nm').placeholder = auto(); if (loose() !== was) { for (const s of [S.front, S.back]) if (s) { if (loose() && s.spun) { s.st.rot = (s.st.rot + 4 - s.spun) % 4; s.st.strokes = []; s.spun = 0; s.free = true; } if (s.v) s.v++; } go(); } }); wire(body, 'warm', v => meta.warm = +v); wire(body, 'dress', v => meta.dress = +v);
+    wire(body, 'cat', v => { const was = loose(); guess = false; if ($('#hint')) $('#hint').hidden = true; meta.cat = v; if (!warmSet) press('warm', meta.warm = WARMTH[v]); $('#nm').placeholder = auto(); if (loose() !== was) { for (const s of [S.front, S.back]) if (s) { if (loose() && s.spun) { s.st.rot = (s.st.rot + 4 - s.spun) % 4; s.st.strokes = []; s.spun = 0; s.free = true; } if (s.v) s.v++; } go(); } }); wire(body, 'warm', v => { meta.warm = +v; warmSet = true; }); wireMulti(body, 'gf', meta.occ);
     const end = r => { gone = true; ed = null; clearTimeout(timer); close(); done(r); };
     $('#skip').onclick = () => end(o.count ? 'skip' : 'stop');
     $('#save').onclick = guard(async e => {
@@ -264,9 +275,9 @@ function edit(file, item, o = {}) {
         const id = item?.id || uid(), old = item ? await DB.get('photos', id) : {}, ph = { ...old, id }, small = async f => Studio.blob(await Studio.open(f, 0), 'image/jpeg', .9);
         if (S.front.cutc) ph.cut = await Studio.blob(S.front.cutc, 'image/webp', .9); if (!item) ph.orig = await small(file);
         if (S.back?.cutc) ph.bcut = await Studio.blob(S.back.cutc, 'image/webp', .9); if (S.back?.isNew) ph.borig = await small(S.back.file); if (dropBack && !S.back) { delete ph.bcut; delete ph.borig; }
-        const f = S.front.out, it = { worn: [], wash: false, created: Date.now(), ...item, id, name: $('#nm').value.trim() || auto(), brand: $('#br').value.trim(), cat: meta.cat, warm: meta.warm, dress: meta.dress, ...(f ? { color: f.hex, tone: f.tone } : {}), edit: keep(S.front.st), back: S.back ? keep(S.back.st) : null };
+        const f = S.front.out, it = { worn: [], wash: false, created: Date.now(), ...item, id, name: $('#nm').value.trim() || auto(), brand: $('#br').value.trim(), cat: meta.cat, warm: meta.warm, occ: meta.occ.size ? [...meta.occ] : ['everyday'], dress: levelOf(meta.occ.size ? [...meta.occ] : ['everyday']), ...(f ? { color: f.hex, tone: f.tone } : {}), edit: keep(S.front.st), back: S.back ? keep(S.back.st) : null };
         await DB.saveItem(it, ph); changed(); setUrls(ph); items = items.filter(x => x.id !== id).concat(it);
-        if (!o.cat) pref.set('last', { ...meta }); end(id); if (item) { current = null; route(); piece(id); }
+        if (!o.cat && !item) pref.set('lastocc', it.occ); end(id); if (item) { current = null; route(); piece(id); }
       } finally { if (!gone) e.target.disabled = false; }
     });
     turnTo(o.side === 'back' && S.back ? 'back' : 'front');
